@@ -1,0 +1,16 @@
+body {
+  margin: 0;
+  font-size: 40px;
+}
+
+.first {
+  background-color: red;
+  width: 150px;
+  height: 100px;
+}
+
+.second {
+  background-color: green;
+  width: 100px;
+  height: 150px;
+}

@@ -1,0 +1,8 @@
+[package]
+name = "common"
+edition = "2024"
+version.workspace = true
+
+[dependencies]
+common-macros.workspace = true
+thiserror.workspace = true

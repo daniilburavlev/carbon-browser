@@ -1,0 +1,175 @@
+/* Carbon's user-agent stylesheets: the defaults that makes plain HTML readable. */
+
+html,
+body,
+div,
+section,
+article,
+header,
+footer,
+nav,
+aside,
+main,
+figure,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p,
+ul,
+ol,
+li,
+dl,
+dt,
+dd,
+blockquote,
+pre,
+form,
+table,
+thead,
+tbody,
+tfoot,
+tr,
+hr,
+address,
+fieldset,
+figcaption {
+    display: block;
+}
+
+/* Things that should never render. */
+head,
+script,
+style,
+meta,
+link,
+title,
+noscript,
+template,
+base,
+param {
+    display: none;
+}
+
+li {
+    display: list-item;
+}
+
+body {
+    margin: 8px;
+    color: #000000;
+    font-size: 16px;
+    line-height: 1.3;
+}
+
+h1 {
+    font-size: 32px;
+    font-weight: bold;
+    margin: 16px;
+}
+
+h2 {
+    font-size: 24px;
+    font-weight: bold;
+    margin: 14px;
+}
+
+h3 {
+    font-size: 20px;
+    font-weight: bold;
+    margin: 12px;
+}
+
+h4 {
+    font-size: 16px;
+    font-weight: bold;
+    margin: 12px;
+}
+
+h5 {
+    font-size: 14px;
+    font-weight: bold;
+    margin: 12px;
+}
+
+h6 {
+    font-size: 12px;
+    font-weight: bold;
+    margin: 12px;
+}
+
+p,
+ul,
+ol,
+dl,
+blockquote,
+pre {
+    margin: 12px;
+}
+
+ul,
+ol {
+    padding: 24px;
+}
+
+li {
+    margin: 2px;
+}
+
+blockquote {
+    padding: 8px;
+}
+
+b,
+strong,
+th {
+    font-weight: bold;
+}
+
+i,
+em {
+    font-style: italic;
+}
+
+small {
+    font-size: 13px;
+}
+
+pre,
+code,
+tt {
+    font-family: monospace;
+}
+
+a {
+    color: #0000ee;
+}
+
+h1 a,
+h2 a {
+    color: #0000ee;
+}
+
+hr {
+    margin: 8px;
+    padding: 1px;
+    background: #cccccc;
+}
+
+td,
+th {
+    padding: 2px;
+}
+
+/* Make headers/cells in table-based layouts (Hacker News!) behave like blocks so their content still stacks readably even without real table layout. */
+table, thead, tbody, tfoot, tr, hr, address, fieldset, figcaption, center,
+main, details, summary, dir, menu, caption {
+    display: block;
+}
+
+td,
+th {
+    display: block;
+}

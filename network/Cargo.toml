@@ -1,0 +1,19 @@
+[package]
+name = "network"
+edition = "2024"
+version.workspace = true
+
+[[bench]]
+name = "network_benchmark"
+harness = false
+
+[dependencies]
+cache.workspace = true
+common.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true

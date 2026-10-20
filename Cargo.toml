@@ -1,0 +1,52 @@
+[workspace]
+resolver = "2"
+members = [
+  "cache",
+  "common",
+  "common-macros",
+  "engine",
+  "network",
+  "parser",
+  "render",
+  "runner",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.98"
+description = "A tiny web browser engine built from scratch for learning purpose"
+license = "MIT"
+repository = "https://github.com/daniilburavlev/carbon"
+readme = "README.md"
+keywords = ["browser", "web", "engine", "html", "css"]
+categories = ["web-programming", "parsing", "rendering"]
+
+[workspace.dependencies]
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+criterion = { version = "0.8", features = ["html_reports"] }
+chrono = "0.4"
+cache = { path = "cache" }
+common = { path = "common" }
+common-macros = { path = "common-macros" }
+dashmap = "6.2"
+engine = { path = "engine" }
+env_logger = "0.11"
+heck = "0.5"
+quote = "1"
+network = { path = "network" }
+parser = { path = "parser" }
+pollster = "1.0"
+proc-macro2 = "1.0"
+rand = "0.10"
+render = { path = "render" }
+runner = { path = "runner" }
+syn = { version = "3", features = ["full"] }
+thiserror = "2.0"
+tokio = { version = "1.53", features = ["full"] }
+tracing = "0.1"
+url = "2.5"
+valo = "0.7"
+wgpu = "30.0"
+winit = "0.30"

@@ -1,0 +1,49 @@
+use std::sync::Arc;
+
+use valo::{Context, Surface};
+use winit::window::Window;
+
+use crate::command::DisplayCommand;
+
+pub(crate) struct State {
+    pub(crate) window: Arc<Window>,
+    pub(crate) surface: Surface,
+    pub(crate) ctx: Context,
+    pub(crate) commands: Vec<DisplayCommand>,
+    pub(crate) scale_factor: f32,
+}
+
+impl State {
+    pub(crate) fn new(window: Arc<Window>) -> Self {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        };
+        let (adapter, device, queue) = pollster::block_on(valo::request_device(
+            &instance,
+            &options,
+            valo::FeatureLevel::Compatibility,
+        ))
+        .unwrap_or_else(|no_device| panic!("{no_device}"));
+
+        let size = window.inner_size();
+        let scale_factor = window.scale_factor() as f32;
+        let surface = Surface::new(
+            &instance,
+            &adapter,
+            &device,
+            window.clone(),
+            [size.width, size.height],
+        )
+        .expect("new surface");
+
+        State {
+            window: window.clone(),
+            surface,
+            ctx: Context::new(device, queue),
+            commands: vec![],
+            scale_factor,
+        }
+    }
+}
