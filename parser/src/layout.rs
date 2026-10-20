@@ -1,4 +1,9 @@
-use crate::style::{Display, StyledNode};
+use crate::{
+    css::{Color, Value},
+    html::Node,
+    style::{Display, StyledNode},
+    text::{FontFace, FontMetrics, InlineFragment},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rectangle {
@@ -54,13 +59,21 @@ pub struct LayoutBox<'a> {
     pub dimensions: Dimensions,
     pub box_type: BoxType<'a>,
     pub children: Vec<LayoutBox<'a>>,
+    /// Positioned text produced whtn this box runs on inline formatting
+    /// context. only anonymous/inline boxes fill this in' the renderer reads
+    /// it to draw glyphs.
+    pub fragments: Vec<InlineFragment>,
 }
 
 impl<'a> LayoutBox<'a> {
-    pub fn tree(node: &'a StyledNode<'a>, mut viewport: Dimensions) -> Self {
+    pub fn tree(
+        node: &'a StyledNode<'a>,
+        mut viewport: Dimensions,
+        metrics: &dyn FontMetrics,
+    ) -> Self {
         viewport.content.height = 0.0;
         let mut root = build_layout_tree(node);
-        root.layout(viewport);
+        root.layout(viewport, metrics);
         root
     }
 
@@ -69,6 +82,7 @@ impl<'a> LayoutBox<'a> {
             box_type,
             dimensions: Dimensions::default(),
             children: vec![],
+            fragments: vec![],
         }
     }
 
@@ -79,7 +93,7 @@ impl<'a> LayoutBox<'a> {
         }
     }
 
-    fn inline_contaier(&mut self) -> &mut LayoutBox<'a> {
+    fn inline_container(&mut self) -> &mut LayoutBox<'a> {
         let need_new = !matches!(
             self.children.last().map(|c| &c.box_type),
             Some(BoxType::Anonymous) | Some(BoxType::Inline(_))
@@ -90,18 +104,38 @@ impl<'a> LayoutBox<'a> {
         self.children.last_mut().unwrap()
     }
 
-    pub fn layout(&mut self, containing_block: Dimensions) {
+    pub fn layout(&mut self, containing_block: Dimensions, metrics: &dyn FontMetrics) {
         match self.box_type {
-            BoxType::Block(_) => self.layout_block(containing_block),
-            BoxType::Anonymous | BoxType::Inline(_) => self.layout_block(containing_block),
+            BoxType::Block(_) => self.layout_block(containing_block, metrics),
+            // An anounymous box holds a run of inline content: it runs an inline
+            // formatting context, flowing text into lines. A bare inline box
+            // reaching layout() (an inline directly under the roor) is treated
+            // the same way
+            BoxType::Anonymous | BoxType::Inline(_) => {
+                self.layout_inline(containing_block, metrics)
+            }
         }
     }
 
-    fn layout_block(&mut self, containing_block: Dimensions) {
+    fn layout_block(&mut self, containing_block: Dimensions, metrics: &dyn FontMetrics) {
         self.calculate_block_width(containing_block);
         self.calculate_block_position(containing_block);
-        self.layout_block_children();
+        self.layout_block_children(metrics);
         self.calculate_block_height();
+    }
+
+    fn layout_inline(&mut self, containing_block: Dimensions, metrics: &dyn FontMetrics) {
+        self.calculate_block_width(containing_block);
+        self.calculate_block_position(containing_block);
+
+        let origin = self.dimensions.content;
+        let mut flow = InlineFlow::new(origin.x, origin.y, origin.width, metrics);
+        for child in &self.children {
+            flow.add_box(child);
+        }
+        flow.finish();
+        self.fragments = flow.fragments;
+        self.dimensions.content.height = flow.height;
     }
 
     fn calculate_block_width(&mut self, containing_block: Dimensions) {
@@ -221,11 +255,11 @@ impl<'a> LayoutBox<'a> {
             + d.padding.top;
     }
 
-    fn layout_block_children(&mut self) {
+    fn layout_block_children(&mut self, metrics: &dyn FontMetrics) {
         let mut content_height: f32 = 0.0;
         let self_dims = self.dimensions;
         for child in &mut self.children {
-            child.layout(self_dims_with_height(self_dims, content_height));
+            child.layout(self_dims_with_height(self_dims, content_height), metrics);
             content_height += child.dimensions.margin_box().height;
         }
         self.dimensions.content.height = content_height;
@@ -266,7 +300,6 @@ enum LengthOrAuto {
 }
 
 use LengthOrAuto::{Auto, Length};
-use crate::css::Value;
 
 impl LengthOrAuto {
     fn to_px(self) -> f32 {
@@ -296,6 +329,205 @@ fn lookup_len(style: Option<&StyledNode>, names: &[&str], default: &LengthOrAuto
     *default
 }
 
+// --- Inline formatting context
+// This is the line-breaker: it walks the inline boxes, splits their text into
+// words, and flows the words left-to-right, wrapping to a new line whenever the
+// next word would overshoot the available widthd. Mixed styles (a bold word
+// next to a link next to plain text) all share the same line.
+
+const DEFAULT_FONT_SIZE: f32 = 16.0;
+
+/// The visual style of a run of inline text, pulled_off a styled node.
+#[derive(Clone, Copy)]
+struct InlineStyle {
+    size: f32,
+    face: FontFace,
+    color: Color,
+}
+
+impl InlineStyle {
+    fn from_node(node: &StyledNode) -> Self {
+        let size = node
+            .value("font-size")
+            .map(|v| v.to_px())
+            .filter(|&px| px > 0.0)
+            .unwrap_or(DEFAULT_FONT_SIZE);
+
+        let bold = match node.value("font-weight") {
+            Some(Value::Keyword(k)) => k == "bold" || k == "bolder",
+            Some(v @ Value::Length(..)) => v.to_px() >= 600.0,
+            _ => false,
+        };
+        let italic = matches!(
+            node.value("font-style").as_ref().and_then(Value::keyword),
+            Some("italic") | Some("oblique")
+        );
+        let monospace = node
+            .value("font-family")
+            .and_then(|v| v.keyword().map(str::to_string))
+            .map(|f| f.contains("mono"))
+            .unwrap_or_default();
+        let color = match node.value("color") {
+            Some(Value::ColorValue(c)) => c,
+            _ => Color::BLACK,
+        };
+        Self {
+            size,
+            face: FontFace::from_flags(monospace, bold, italic),
+            color,
+        }
+    }
+}
+
+/// A fragment still on the line being build; the baseline is assigned once we
+/// know the line's tallest glyph
+struct PendingFragment {
+    frag: InlineFragment,
+    ascent: f32,
+    line_height: f32,
+}
+
+/// Flows inline content into wrapped lines, accumlating [`InlineFragment`]s.
+struct InlineFlow<'m> {
+    metrics: &'m dyn FontMetrics,
+    line_start_x: f32,
+    origin_y: f32,
+    avail: f32,
+    cursor_x: f32,
+    line_top: f32,
+    /// Fragments on the line currently being build (baseline filled in by `break_line`).
+    current_line: Vec<PendingFragment>,
+    fragments: Vec<InlineFragment>,
+    pending_space: bool,
+    height: f32,
+}
+
+impl<'m> InlineFlow<'m> {
+    fn new(x: f32, y: f32, avail: f32, metrics: &'m dyn FontMetrics) -> Self {
+        Self {
+            metrics,
+            line_start_x: x,
+            origin_y: y,
+            avail,
+            cursor_x: x,
+            line_top: y,
+            current_line: vec![],
+            fragments: vec![],
+            pending_space: false,
+            height: 0.0,
+        }
+    }
+
+    fn add_box(&mut self, b: &LayoutBox) {
+        if let Some(node) = b.styled_node() {
+            if let Node::Text(text) = &node.node {
+                self.add_text(text, InlineStyle::from_node(node));
+                return;
+            }
+            if node.node.tag_name() == Some("br") {
+                self.break_line();
+                return;
+            }
+        }
+        for child in &b.children {
+            self.add_box(child);
+        }
+    }
+
+    fn add_text(&mut self, text: &str, style: InlineStyle) {
+        let leading_ws = text.starts_with(char::is_whitespace);
+        let trailing_ws = text.ends_with(char::is_whitespace);
+        let words: Vec<&str> = text.split_whitespace().collect();
+
+        if words.is_empty() {
+            self.pending_space |= leading_ws || trailing_ws;
+            return;
+        }
+        if leading_ws {
+            self.pending_space = true;
+        }
+        let last = words.len() - 1;
+        for (i, word) in words.into_iter().enumerate() {
+            self.place_word(word, style);
+            if i < last {
+                self.pending_space = true;
+            }
+        }
+        if trailing_ws {
+            self.pending_space = true;
+        }
+    }
+
+    fn place_word(&mut self, word: &str, style: InlineStyle) {
+        let word_w = self.metrics.measure(word, style.size, style.face);
+        let space_w = if self.pending_space {
+            self.metrics.measure(" ", style.size, style.face)
+        } else {
+            0.0
+        };
+
+        let at_line_start = self.cursor_x <= self.line_start_x + 0.01;
+        let overflows = self.cursor_x + space_w + word_w > self.line_start_x + self.avail;
+        if overflows && !at_line_start {
+            self.break_line();
+        } else {
+            self.cursor_x += space_w;
+        }
+        self.pending_space = false;
+
+        let m = self.metrics.line_metrics(style.size, style.face);
+        self.current_line.push(PendingFragment {
+            frag: InlineFragment {
+                text: word.to_string(),
+                x: self.cursor_x,
+                baseline: 0.0,
+                width: word_w,
+                font_size: style.size,
+                face: style.face,
+                color: style.color,
+            },
+            ascent: m.ascent,
+            line_height: m.line_height,
+        });
+        self.cursor_x += word_w;
+    }
+
+    /// End the current line: align everyone to the tallest baseline, commit the
+    /// fragments, and drop down to the next line.
+    fn break_line(&mut self) {
+        let (max_ascent, line_height) = self
+            .current_line
+            .iter()
+            .fold((0.0_f32, 0.0_f32), |(a, h), pf| {
+                (a.max(pf.ascent), h.max(pf.line_height))
+            });
+        // An empty line (e.g. a leading <br>) still advances by a default height.
+        let line_height = if self.current_line.is_empty() {
+            self.metrics
+                .line_metrics(DEFAULT_FONT_SIZE, FontFace::Regular)
+                .line_height
+        } else {
+            line_height
+        };
+        let baseline = self.line_top + max_ascent;
+
+        for mut pf in self.current_line.drain(..) {
+            pf.frag.baseline = baseline;
+            self.fragments.push(pf.frag);
+        }
+        self.line_top += line_height;
+        self.cursor_x = self.line_start_x;
+        self.pending_space = false;
+        self.height = self.line_top - self.origin_y;
+    }
+
+    fn finish(&mut self) {
+        if !self.current_line.is_empty() {
+            self.break_line();
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum BoxType<'a> {
     Block(&'a StyledNode<'a>),
@@ -313,7 +545,7 @@ fn build_layout_tree<'a>(style_node: &'a StyledNode<'a>) -> LayoutBox<'a> {
         match effective_display(child) {
             Display::None => {}
             Display::Inline => root
-                .inline_contaier()
+                .inline_container()
                 .children
                 .push(build_layout_tree(child)),
             _ => root.children.push(build_layout_tree(child)),
@@ -362,14 +594,29 @@ fn print_box(b: &LayoutBox, depth: usize, out: &mut String) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{css::Stylesheet, html::Html};
+    use crate::{css::Stylesheet, html::Html, text::LineMetrics};
 
     use super::*;
 
-    fn layout(html: &str, css: &str, width: f32) -> String {
-        let dom = Html::parse(html);
-        let sheet = Stylesheet::parse(css);
-        let styled = StyledNode::style_tree(&dom, &sheet);
+    /// Deterministic stand-in for a real font stack: each character is half an
+    /// em wide and lines are 1.2em tall.
+    struct TestFonts;
+
+    impl FontMetrics for TestFonts {
+        fn measure(&self, text: &str, size: f32, face: FontFace) -> f32 {
+            text.chars().count() as f32 * size * 0.5
+        }
+
+        fn line_metrics(&self, size: f32, face: FontFace) -> crate::text::LineMetrics {
+            LineMetrics {
+                ascent: size * 0.8,
+                descent: size * 0.2,
+                line_height: size * 1.2,
+            }
+        }
+    }
+
+    fn layout_box<'a>(styled: &'a StyledNode<'a>, width: f32) -> LayoutBox<'a> {
         let viewport = Dimensions {
             content: Rectangle {
                 x: 0.0,
@@ -379,8 +626,21 @@ mod tests {
             },
             ..Default::default()
         };
-        let lb = LayoutBox::tree(&styled, viewport);
-        box_tree_to_string(&lb)
+        LayoutBox::tree(styled, viewport, &TestFonts)
+    }
+
+    fn layout(html: &str, css: &str, width: f32) -> String {
+        let dom = Html::parse(html);
+        let sheet = Stylesheet::parse(css);
+        let styled = StyledNode::style_tree(&dom, &sheet);
+        box_tree_to_string(&layout_box(&styled, width))
+    }
+
+    fn all_fragments<'a>(b: &LayoutBox<'a>, out: &mut Vec<InlineFragment>) {
+        out.extend(b.fragments.iter().cloned());
+        for c in &b.children {
+            all_fragments(c, out);
+        }
     }
 
     #[test]
@@ -422,5 +682,77 @@ mod tests {
         assert!(half.contains("400x10"), "got: {half}");
         let vw = layout("<div></div>", "div { width: 60vw; height: 10px }", 1000.0);
         assert!(vw.contains("600x10"), "got: {vw}");
+    }
+
+    #[test]
+    fn text_flows_into_wrapped_lines() {
+        let dom = Html::parse("<p>one two three for five</p>");
+        let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
+        let styled = StyledNode::style_tree(&dom, &sheet);
+        let lb = layout_box(&styled, 40.0);
+        let mut frags = vec![];
+        all_fragments(&lb, &mut frags);
+        let distinct_baselines: std::collections::BTreeSet<i32> =
+            frags.iter().map(|f| f.baseline as i32).collect();
+        assert!(
+            distinct_baselines.len() >= 4,
+            "expected wrapping onto multiply lines, got {frags:#?}"
+        );
+        assert!(frags.iter().any(|f| f.text == "four"));
+    }
+
+    #[test]
+    fn br_forces_a_line_break() {
+        let dom = Html::parse("<p>line one<br>line two</p>");
+        let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
+        let styled = StyledNode::style_tree(&dom, &sheet);
+        let lb = layout_box(&styled, 400.0);
+        let mut frags = vec![];
+        all_fragments(&lb, &mut frags);
+        let one = frags.iter().find(|f| f.text == "one").unwrap().baseline;
+        let two = frags.iter().find(|f| f.text == "two").unwrap().baseline;
+        assert!(two > one, "second line should be below the first");
+    }
+
+    #[test]
+    fn words_share_a_line_and_acuumulate_x() {
+        let dom = Html::parse("<p>html world</p>");
+        let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
+        let styled = StyledNode::style_tree(&dom, &sheet);
+        let lb = layout_box(&styled, 400.0);
+        let mut frags = vec![];
+        all_fragments(&lb, &mut frags);
+        assert_eq!(frags.len(), 2);
+        assert!(
+            frags[0].baseline > 0.0,
+            "fragments need a positive baseline"
+        );
+        assert_eq!(frags[0].baseline, frags[1].baseline);
+        assert!(frags[1].x > frags[0].x);
+    }
+
+    #[test]
+    fn bold_and_italic_markup_select_the_right_face() {
+        let dom = Html::parse("<p>plain <b>strong</b> <i>slanted</i></p>");
+        let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
+        let styled = StyledNode::style_tree(&dom, &sheet);
+        let lb = layout_box(&styled, 400.0);
+        let mut frags = vec![];
+        all_fragments(&lb, &mut frags);
+        assert!(
+            frags
+                .iter()
+                .any(|f| f.text == "plain" && f.face == FontFace::Regular)
+        );
+        assert!(
+            frags
+                .iter()
+                .any(|f| f.text == "strong" && f.face == FontFace::Bold)
+        );
+        assert!(
+            frags
+                .iter()
+                .any(|f| f.text == "slanted" && f.face == FontFace::Italic)
+        );
     }
 }

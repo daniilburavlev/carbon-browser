@@ -7,7 +7,10 @@ use parser::{
     layout::{Dimensions, LayoutBox, Rectangle},
     style::StyledNode,
 };
-use render::{command::build_display_commands, event::RenderEvent, render_loop::RenderLoop};
+use render::{
+    command::build_display_commands, event::RenderEvent, render_loop::RenderLoop,
+    text::FontMetricsProvider,
+};
 
 use crate::cli::Cli;
 
@@ -16,7 +19,7 @@ mod net;
 
 pub fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    if let Some(url) = cli.url {
+    if let Some(_) = cli.url {
     } else if let Some(html) = cli.html {
         let html = fs::read_to_string(&html)?;
         let css = if let Some(css) = cli.css {
@@ -44,7 +47,8 @@ fn run_engine_with_html_css(html: &str, css: &str) -> anyhow::Result<()> {
         },
         ..Default::default()
     };
-    let layout = LayoutBox::tree(&styled, viewport);
+    let metrics = FontMetricsProvider::new();
+    let layout = LayoutBox::tree(&styled, viewport, &metrics);
     let commands = build_display_commands(&layout);
 
     let render_loop = RenderLoop::new();

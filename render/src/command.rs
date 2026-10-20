@@ -1,14 +1,14 @@
 use parser::{
     css::{Color, Value},
-    html::Node,
-    layout::{BoxType, LayoutBox, Rectangle},
+    layout::{LayoutBox, Rectangle},
     style::StyledNode,
+    text::FontFace,
 };
 use valo::{
     DisplayList, DisplayListBuilder, DrawParagraphExt, Paint, ParagraphBuilder, Rect, TextStyle,
 };
 
-use crate::text::fonts;
+use crate::text::{family_for, fonts};
 
 const DEFAULT_FONT_SIZE: f32 = 32.0;
 
@@ -21,11 +21,15 @@ pub enum DisplayCommand {
 #[derive(Clone, Debug)]
 pub struct TextRun {
     pub text: String,
+    /// Left edge of the run.
     pub x: f32,
-    pub y: f32,
+    /// y of the run's text baseline.
+    pub baseline: f32,
+    /// The run's advance width.
     pub width: f32,
-    pub color: Color,
     pub font_size: f32,
+    pub face: FontFace,
+    pub color: Color,
 }
 
 pub fn build_display_commands(layout_root: &LayoutBox) -> Vec<DisplayCommand> {
@@ -102,22 +106,16 @@ fn render_borders(list: &mut Vec<DisplayCommand>, layout_box: &LayoutBox) {
 }
 
 fn render_text(list: &mut Vec<DisplayCommand>, layout_box: &LayoutBox) {
-    let d = layout_box.dimensions;
-    let color = text_color(layout_box).unwrap_or_default();
-    let font_size = font_size(layout_box) * 2f32;
-    match layout_box.box_type {
-        BoxType::Block(node) | BoxType::Inline(node) if let Node::Text(text) = &node.node => {
-            let text = TextRun {
-                x: d.content.x,
-                y: d.content.y,
-                width: d.content.width,
-                text: text.clone(),
-                font_size,
-                color,
-            };
-            list.push(DisplayCommand::Text(text));
-        }
-        _ => {}
+    for fragment in &layout_box.fragments {
+        list.push(DisplayCommand::Text(TextRun {
+            text: fragment.text.clone(),
+            x: fragment.x,
+            baseline: fragment.baseline,
+            width: fragment.width,
+            font_size: fragment.font_size,
+            face: fragment.face,
+            color: fragment.color,
+        }));
     }
 }
 
@@ -183,11 +181,17 @@ pub(crate) fn build_display_list(commands: &[DisplayCommand]) -> DisplayList {
                 let mut p = ParagraphBuilder::new(&mut fonts);
                 p.add_text(
                     &text.text,
-                    &TextStyle::new("DejaVuSans", text.font_size, map_color(Color::BLACK)),
+                    &TextStyle::new(
+                        family_for(text.face),
+                        text.font_size,
+                        map_color(Color::BLACK),
+                    ),
                 );
                 let mut par = p.build();
-                par.layout(text.width);
-                b.draw_paragraph(&par, (text.x, text.y));
+                par.layout(f32::INFINITY);
+                if let Some(line) = par.lines().first() {
+                    b.draw_paragraph(&par, (text.x, text.baseline - line.baseline));
+                }
             }
         }
     }
@@ -217,7 +221,8 @@ mod tests {
             },
             ..Default::default()
         };
-        let root = LayoutBox::tree(&styled, viewport);
+        let metrics = crate::text::FontMetricsProvider::new();
+        let root = LayoutBox::tree(&styled, viewport, &metrics);
         build_display_commands(&root)
     }
 
@@ -254,7 +259,42 @@ mod tests {
         let styled_node = StyledNode::style_tree(&html, &css);
         let viewport = Dimensions::default();
 
-        let layout = LayoutBox::tree(&styled_node, viewport);
-        let layout = build_display_commands(&layout);
+        let layout = LayoutBox::tree(
+            &styled_node,
+            viewport,
+            &crate::text::FontMetricsProvider::new(),
+        );
+        let _ = build_display_commands(&layout);
+    }
+
+    #[test]
+    fn text_emits_fragments_with_style_and_color() {
+        let list = display_commands(
+            "<p>hello <b>world</b></p>",
+            "html, body, p { margin: 0; } p { color: #ff6600; }",
+        );
+        let texts: Vec<&TextRun> = list
+            .iter()
+            .filter_map(|c| match c {
+                DisplayCommand::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        let hello = texts
+            .iter()
+            .find(|t| t.text == "hello")
+            .expect("a hello fragment");
+        assert_eq!(
+            hello.color,
+            Color::rgb(255, 102, 0),
+            "color should come from CSS"
+        );
+        assert_eq!(hello.face, FontFace::Regular);
+        assert!(hello.baseline > 0.0, "baseline should be positioned");
+        let world = texts
+            .iter()
+            .find(|t| t.text == "world")
+            .expect("a world fragment");
+        assert_eq!(world.face, FontFace::Bold);
     }
 }

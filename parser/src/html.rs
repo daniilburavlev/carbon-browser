@@ -58,7 +58,8 @@ mod tests {
     #[test]
     fn multibyte_in_script_and_comments_does_not_panic() {
         // Bytes of '·' and '—' must never be sliced mid-character.
-        let dom = Html::parse("<style>/* π · ½ — */ a{}</style><!-- café · résumé --><p>after·text</p>");
+        let dom =
+            Html::parse("<style>/* π · ½ — */ a{}</style><!-- café · résumé --><p>after·text</p>");
         assert!(dom.inner_text().contains("after·text"));
     }
 }
