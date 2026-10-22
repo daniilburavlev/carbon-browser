@@ -76,6 +76,11 @@ fn specified_values(
 ) -> PropertyMap {
     let mut values: PropertyMap = inherited.clone();
 
+    // Presentational attributes (bgcolor, width, height) are old HTML's way of
+    // carrying style. Browsers map them to low-priority CSS so author rules can
+    // styll override them. Hacker News's orable bar is a `bgcolor` attribute.
+    apply_presentational_hints(elem, &mut values);
+
     let mut matches: Vec<(Specificity, &Rule)> = vec![];
     for rule in ua.rules.iter().chain(author.rules.iter()) {
         if let Some(spec) = match_rule(elem, rule) {
@@ -97,6 +102,36 @@ fn specified_values(
     }
 
     values
+}
+
+fn apply_presentational_hints(elem: &ElementData, values: &mut PropertyMap) {
+    let mut set = |prop: &str, raw: &str| {
+        for decl in Declaration::parse_declarations(&format!("{prop}: {raw}")) {
+            values.insert(decl.name, decl.value);
+        }
+    };
+    if let Some(bg) = elem.get_attribute("bgcolor") {
+        set("background-color", &normalize_color(bg));
+    }
+    if let Some(w) = elem.get_attribute("width") {
+        set("width", w);
+    }
+    if let Some(h) = elem.get_attribute("height") {
+        set("height", h);
+    }
+}
+
+fn normalize_color(raw: &str) -> String {
+    let t = raw.trim();
+    let is_bare_hex = !t.is_empty()
+        && !t.starts_with("#")
+        && t.len() <= 6
+        && t.chars().all(|c| c.is_ascii_hexdigit());
+    if is_bare_hex {
+        format!("#{t}")
+    } else {
+        t.to_string()
+    }
 }
 
 fn match_rule(elem: &ElementData, rule: &Rule) -> Option<Specificity> {

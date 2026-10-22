@@ -686,7 +686,7 @@ mod tests {
 
     #[test]
     fn text_flows_into_wrapped_lines() {
-        let dom = Html::parse("<p>one two three for five</p>");
+        let dom = Html::parse("<p>one two three four five</p>");
         let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
         let styled = StyledNode::style_tree(&dom, &sheet);
         let lb = layout_box(&styled, 40.0);
