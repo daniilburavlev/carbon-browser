@@ -16,5 +16,7 @@ clap.workspace = true
 common.workspace = true
 network.workspace = true
 parser.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 render.workspace = true
 tokio.workspace = true

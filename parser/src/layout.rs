@@ -603,11 +603,11 @@ mod tests {
     struct TestFonts;
 
     impl FontMetrics for TestFonts {
-        fn measure(&self, text: &str, size: f32, face: FontFace) -> f32 {
+        fn measure(&self, text: &str, size: f32, _: FontFace) -> f32 {
             text.chars().count() as f32 * size * 0.5
         }
 
-        fn line_metrics(&self, size: f32, face: FontFace) -> crate::text::LineMetrics {
+        fn line_metrics(&self, size: f32, _: FontFace) -> crate::text::LineMetrics {
             LineMetrics {
                 ascent: size * 0.8,
                 descent: size * 0.2,

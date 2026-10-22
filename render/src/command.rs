@@ -5,12 +5,11 @@ use parser::{
     text::FontFace,
 };
 use valo::{
-    DisplayList, DisplayListBuilder, DrawParagraphExt, Paint, ParagraphBuilder, Rect, TextStyle,
+    DisplayList, DisplayListBuilder, DrawParagraphExt, FontCollection, Paint, ParagraphBuilder,
+    Rect, TextStyle,
 };
 
-use crate::text::{family_for, fonts};
-
-const DEFAULT_FONT_SIZE: f32 = 32.0;
+use crate::text::family_for;
 
 #[derive(Clone, Debug)]
 pub enum DisplayCommand {
@@ -133,19 +132,6 @@ fn border_color(layout_box: &LayoutBox) -> Option<Color> {
     color_property(style, &["border-color", "border-top-color", "color"]).or(Some(Color::BLACK))
 }
 
-fn text_color(layout_box: &LayoutBox) -> Option<Color> {
-    let style = layout_box.styled_node()?;
-    color_property(style, &["color"]).or(Some(Color::BLACK))
-}
-
-fn font_size(layout_box: &LayoutBox) -> f32 {
-    if let Some(style) = layout_box.styled_node() {
-        font_size_property(style, &["font-size", "size"])
-    } else {
-        DEFAULT_FONT_SIZE
-    }
-}
-
 fn color_property(style: &StyledNode, names: &[&str]) -> Option<Color> {
     for name in names {
         if let Some(Value::ColorValue(c)) = style.value(name) {
@@ -155,42 +141,45 @@ fn color_property(style: &StyledNode, names: &[&str]) -> Option<Color> {
     None
 }
 
-fn font_size_property(style: &StyledNode, names: &[&str]) -> f32 {
-    for name in names {
-        if let Some(v) = style.value(name)
-            && let Some(px) = v.try_to_px()
-        {
-            return px;
-        }
-    }
-    DEFAULT_FONT_SIZE
-}
-
-pub(crate) fn build_display_list(commands: &[DisplayCommand]) -> DisplayList {
+pub(crate) fn build_display_list(
+    commands: &[DisplayCommand],
+    fonts: &mut FontCollection,
+    scale_factor: f32,
+) -> DisplayList {
     let mut b = DisplayListBuilder::new();
     for command in commands {
         match command {
             DisplayCommand::SolidColor(color, rect) => {
                 b.draw_rect(
-                    Rect::new(rect.x, rect.y, rect.width, rect.height),
+                    Rect::new(
+                        scale(rect.x, scale_factor),
+                        scale(rect.y, scale_factor),
+                        scale(rect.width, scale_factor),
+                        scale(rect.height, scale_factor),
+                    ),
                     &Paint::from_color(map_color(*color)),
                 );
             }
             DisplayCommand::Text(text) => {
-                let mut fonts = fonts();
-                let mut p = ParagraphBuilder::new(&mut fonts);
+                let mut p = ParagraphBuilder::new(fonts);
                 p.add_text(
                     &text.text,
                     &TextStyle::new(
                         family_for(text.face),
-                        text.font_size,
+                        scale(text.font_size, scale_factor),
                         map_color(Color::BLACK),
                     ),
                 );
                 let mut par = p.build();
                 par.layout(f32::INFINITY);
                 if let Some(line) = par.lines().first() {
-                    b.draw_paragraph(&par, (text.x, text.baseline - line.baseline));
+                    b.draw_paragraph(
+                        &par,
+                        (
+                            scale(text.x, scale_factor),
+                            scale(text.baseline, scale_factor) - scale(line.baseline, scale_factor),
+                        ),
+                    );
                 }
             }
         }
@@ -200,6 +189,10 @@ pub(crate) fn build_display_list(commands: &[DisplayCommand]) -> DisplayList {
 
 fn map_color(c: Color) -> valo::Color {
     valo::Color::from_rgba8(c.r, c.g, c.b, c.a)
+}
+
+fn scale(source: f32, scale_factor: f32) -> f32 {
+    source * scale_factor
 }
 
 #[cfg(test)]

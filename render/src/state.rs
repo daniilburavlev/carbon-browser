@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
-use valo::{Context, Surface};
+use valo::{Context, DisplayList, FontCollection, Surface};
 use winit::window::Window;
 
-use crate::command::DisplayCommand;
+use crate::text::fonts;
 
 pub(crate) struct State {
     pub(crate) window: Arc<Window>,
     pub(crate) surface: Surface,
     pub(crate) ctx: Context,
-    pub(crate) commands: Vec<DisplayCommand>,
+    pub(crate) dl: Option<DisplayList>,
+    pub(crate) fonts: FontCollection,
     pub(crate) scale_factor: f32,
 }
 
@@ -38,11 +39,14 @@ impl State {
         )
         .expect("new surface");
 
+        let fonts = fonts();
+
         State {
             window: window.clone(),
             surface,
             ctx: Context::new(device, queue),
-            commands: vec![],
+            dl: None,
+            fonts,
             scale_factor,
         }
     }

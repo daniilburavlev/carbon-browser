@@ -100,7 +100,7 @@ impl FontMetrics for FontMetricsProvider {
         width
     }
 
-    fn line_metrics(&self, size: f32, face: FontFace) -> parser::text::LineMetrics {
+    fn line_metrics(&self, size: f32, face: FontFace) -> LineMetrics {
         let mut fonts = self.fonts.borrow_mut();
         let mut builder = ParagraphBuilder::new(&mut fonts);
         builder.add_text(

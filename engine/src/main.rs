@@ -1,7 +1,8 @@
 use engine::run;
 
 fn main() {
+    tracing_subscriber::fmt().init();
     if let Err(e) = run() {
-        eprintln!("{}", e);
+        tracing::error!("{e}");
     }
 }

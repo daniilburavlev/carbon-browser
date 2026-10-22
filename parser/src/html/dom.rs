@@ -125,7 +125,7 @@ pub fn pretty_print(node: &Node, indent_size: usize) {
     let indent = (0..indent_size).map(|_| " ").collect::<String>();
 
     match node {
-        Node::Element { data, children } => {
+        Node::Element { children, .. } => {
             for child in children.iter() {
                 pretty_print(child, indent_size + 2);
             }
