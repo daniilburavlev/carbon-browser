@@ -55,29 +55,25 @@ impl Dimensions {
 }
 
 #[derive(Clone, Debug)]
-pub struct LayoutBox<'a> {
+pub struct LayoutBox {
     pub dimensions: Dimensions,
-    pub box_type: BoxType<'a>,
-    pub children: Vec<LayoutBox<'a>>,
+    pub box_type: BoxType,
+    pub children: Vec<LayoutBox>,
     /// Positioned text produced whtn this box runs on inline formatting
     /// context. only anonymous/inline boxes fill this in' the renderer reads
     /// it to draw glyphs.
     pub fragments: Vec<InlineFragment>,
 }
 
-impl<'a> LayoutBox<'a> {
-    pub fn tree(
-        node: &'a StyledNode<'a>,
-        mut viewport: Dimensions,
-        metrics: &dyn FontMetrics,
-    ) -> Self {
+impl LayoutBox {
+    pub fn tree(node: StyledNode, mut viewport: Dimensions, metrics: &dyn FontMetrics) -> Self {
         viewport.content.height = 0.0;
         let mut root = build_layout_tree(node);
         root.layout(viewport, metrics);
         root
     }
 
-    fn new(box_type: BoxType<'a>) -> Self {
+    fn new(box_type: BoxType) -> Self {
         Self {
             box_type,
             dimensions: Dimensions::default(),
@@ -86,14 +82,14 @@ impl<'a> LayoutBox<'a> {
         }
     }
 
-    pub fn styled_node(&self) -> Option<&'a StyledNode<'a>> {
-        match self.box_type {
+    pub fn styled_node(&self) -> Option<&StyledNode> {
+        match &self.box_type {
             BoxType::Block(node) | BoxType::Inline(node) => Some(node),
             BoxType::Anonymous => None,
         }
     }
 
-    fn inline_container(&mut self) -> &mut LayoutBox<'a> {
+    fn inline_container(&mut self) -> &mut LayoutBox {
         let need_new = !matches!(
             self.children.last().map(|c| &c.box_type),
             Some(BoxType::Anonymous) | Some(BoxType::Inline(_))
@@ -228,31 +224,44 @@ impl<'a> LayoutBox<'a> {
     fn calculate_block_position(&mut self, containing_block: Dimensions) {
         let style = self.style();
         let zero = Length(0.0);
-        let d = &mut self.dimensions;
 
-        d.margin.top = lookup_len(style, &["margin-top", "margin"], &zero).to_px();
-        d.margin.bottom = lookup_len(style, &["margin-bottom", "margin"], &zero).to_px();
-        d.border.top = lookup_len(
+        let d = &self.dimensions;
+
+        let margin_top = lookup_len(style, &["margin-top", "margin"], &zero).to_px();
+        let margin_bottom = lookup_len(style, &["margin-bottom", "margin"], &zero).to_px();
+        let border_top = lookup_len(
             style,
             &["border-top-width", "border-width", "border"],
             &zero,
         )
         .to_px();
-        d.border.bottom = lookup_len(
+        let border_bottom = lookup_len(
             style,
             &["border-bottom-width", "border-width", "border"],
             &zero,
         )
         .to_px();
-        d.padding.top = lookup_len(style, &["padding-top", "padding"], &zero).to_px();
-        d.padding.bottom = lookup_len(style, &["padding-bottom", "padding"], &zero).to_px();
+        let padding_top = lookup_len(style, &["padding-top", "padding"], &zero).to_px();
+        let padding_bottom = lookup_len(style, &["padding-bottom", "padding"], &zero).to_px();
 
-        d.content.x = containing_block.content.x + d.margin.left + d.border.left + d.padding.left;
-        d.content.y = containing_block.content.height
+        let content_x = containing_block.content.x + d.margin.left + d.border.left + d.padding.left;
+        let content_y = containing_block.content.height
             + containing_block.content.y
-            + d.margin.top
-            + d.border.top
-            + d.padding.top;
+            + margin_top
+            + border_top
+            + padding_top;
+
+        let d = &mut self.dimensions;
+
+        d.margin.top = margin_top;
+        d.margin.bottom = margin_bottom;
+        d.border.top = border_top;
+        d.border.bottom = border_bottom;
+        d.padding.top = padding_top;
+        d.padding.bottom = padding_bottom;
+
+        d.content.x = content_x;
+        d.content.y = content_y;
     }
 
     fn layout_block_children(&mut self, metrics: &dyn FontMetrics) {
@@ -271,7 +280,7 @@ impl<'a> LayoutBox<'a> {
         }
     }
 
-    fn style(&self) -> Option<&'a StyledNode<'a>> {
+    fn style(&self) -> Option<&StyledNode> {
         self.styled_node()
     }
 }
@@ -529,20 +538,21 @@ impl<'m> InlineFlow<'m> {
 }
 
 #[derive(Clone, Debug)]
-pub enum BoxType<'a> {
-    Block(&'a StyledNode<'a>),
-    Inline(&'a StyledNode<'a>),
+pub enum BoxType {
+    Block(StyledNode),
+    Inline(StyledNode),
     Anonymous,
 }
 
-fn build_layout_tree<'a>(style_node: &'a StyledNode<'a>) -> LayoutBox<'a> {
-    let mut root = LayoutBox::new(match effective_display(style_node) {
+fn build_layout_tree(mut style_node: StyledNode) -> LayoutBox {
+    let children = std::mem::take(&mut style_node.children);
+    let mut root = LayoutBox::new(match effective_display(&style_node) {
         Display::Inline => BoxType::Inline(style_node),
         _ => BoxType::Block(style_node),
     });
 
-    for child in &style_node.children {
-        match effective_display(child) {
+    for child in children {
+        match effective_display(&child) {
             Display::None => {}
             Display::Inline => root
                 .inline_container()
@@ -577,7 +587,7 @@ pub fn box_tree_to_string(root: &LayoutBox) -> String {
 
 fn print_box(b: &LayoutBox, depth: usize, out: &mut String) {
     let indent = "  ".repeat(depth);
-    let label = match b.box_type {
+    let label = match &b.box_type {
         BoxType::Block(n) => format!("block <{}>", n.node.tag_name().unwrap_or("?")),
         BoxType::Inline(n) => format!("inline <{}>", n.node.tag_name().unwrap_or("#text")),
         BoxType::Anonymous => "anonymous".to_owned(),
@@ -616,7 +626,7 @@ mod tests {
         }
     }
 
-    fn layout_box<'a>(styled: &'a StyledNode<'a>, width: f32) -> LayoutBox<'a> {
+    fn layout_box(styled: StyledNode, width: f32) -> LayoutBox {
         let viewport = Dimensions {
             content: Rectangle {
                 x: 0.0,
@@ -632,11 +642,11 @@ mod tests {
     fn layout(html: &str, css: &str, width: f32) -> String {
         let dom = Html::parse(html);
         let sheet = Stylesheet::parse(css);
-        let styled = StyledNode::style_tree(&dom, &sheet);
-        box_tree_to_string(&layout_box(&styled, width))
+        let styled = StyledNode::style_tree(dom, sheet);
+        box_tree_to_string(&layout_box(styled, width))
     }
 
-    fn all_fragments<'a>(b: &LayoutBox<'a>, out: &mut Vec<InlineFragment>) {
+    fn all_fragments(b: &LayoutBox, out: &mut Vec<InlineFragment>) {
         out.extend(b.fragments.iter().cloned());
         for c in &b.children {
             all_fragments(c, out);
@@ -688,8 +698,8 @@ mod tests {
     fn text_flows_into_wrapped_lines() {
         let dom = Html::parse("<p>one two three four five</p>");
         let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
-        let styled = StyledNode::style_tree(&dom, &sheet);
-        let lb = layout_box(&styled, 40.0);
+        let styled = StyledNode::style_tree(dom, sheet);
+        let lb = layout_box(styled, 40.0);
         let mut frags = vec![];
         all_fragments(&lb, &mut frags);
         let distinct_baselines: std::collections::BTreeSet<i32> =
@@ -705,8 +715,8 @@ mod tests {
     fn br_forces_a_line_break() {
         let dom = Html::parse("<p>line one<br>line two</p>");
         let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
-        let styled = StyledNode::style_tree(&dom, &sheet);
-        let lb = layout_box(&styled, 400.0);
+        let styled = StyledNode::style_tree(dom, sheet);
+        let lb = layout_box(styled, 400.0);
         let mut frags = vec![];
         all_fragments(&lb, &mut frags);
         let one = frags.iter().find(|f| f.text == "one").unwrap().baseline;
@@ -718,8 +728,8 @@ mod tests {
     fn words_share_a_line_and_acuumulate_x() {
         let dom = Html::parse("<p>html world</p>");
         let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
-        let styled = StyledNode::style_tree(&dom, &sheet);
-        let lb = layout_box(&styled, 400.0);
+        let styled = StyledNode::style_tree(dom, sheet);
+        let lb = layout_box(styled, 400.0);
         let mut frags = vec![];
         all_fragments(&lb, &mut frags);
         assert_eq!(frags.len(), 2);
@@ -735,8 +745,8 @@ mod tests {
     fn bold_and_italic_markup_select_the_right_face() {
         let dom = Html::parse("<p>plain <b>strong</b> <i>slanted</i></p>");
         let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
-        let styled = StyledNode::style_tree(&dom, &sheet);
-        let lb = layout_box(&styled, 400.0);
+        let styled = StyledNode::style_tree(dom, sheet);
+        let lb = layout_box(styled, 400.0);
         let mut frags = vec![];
         all_fragments(&lb, &mut frags);
         assert!(

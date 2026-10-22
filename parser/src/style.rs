@@ -8,20 +8,20 @@ use crate::{
 pub type PropertyMap = HashMap<String, Value>;
 
 #[derive(Clone, Debug)]
-pub struct StyledNode<'a> {
-    pub node: &'a Node,
+pub struct StyledNode {
+    pub node: Node,
     pub specified_values: PropertyMap,
-    pub children: Vec<StyledNode<'a>>,
+    pub children: Vec<StyledNode>,
 }
 
-impl<'a> StyledNode<'a> {
-    pub fn style_tree(root: &'a Node, author: &Stylesheet) -> Self {
+impl StyledNode {
+    pub fn style_tree(root: Node, author: Stylesheet) -> Self {
         let ua = user_agent_stylesheet();
-        Self::style_node(root, &ua, author, &PropertyMap::new())
+        Self::style_node(root, &ua, &author, &PropertyMap::new())
     }
 
     fn style_node(
-        node: &'a Node,
+        mut node: Node,
         ua: &Stylesheet,
         author: &Stylesheet,
         inherited: &PropertyMap,
@@ -33,9 +33,10 @@ impl<'a> StyledNode<'a> {
 
         let to_inherit = inheritable_subset(&specified_values);
 
-        let children = if let Node::Element { children, .. } = &node {
+        let children = if let Node::Element { children, .. } = &mut node {
+            let children = std::mem::replace(children, vec![]);
             children
-                .iter()
+                .into_iter()
                 .map(|child| Self::style_node(child, ua, author, &to_inherit))
                 .collect()
         } else {
@@ -211,7 +212,7 @@ mod tests {
     fn style(html_src: &str, css_src: &str) -> String {
         let dom = Html::parse(html_src);
         let sheet = Stylesheet::parse(css_src);
-        let styled = StyledNode::style_tree(&dom, &sheet);
+        let styled = StyledNode::style_tree(dom, sheet);
         format!("{:?}", styled.value("color"))
     }
 
@@ -219,7 +220,7 @@ mod tests {
     fn author_rules_override_user_agent() {
         let dom = Html::parse("<a href='x'>link</a>");
         let sheet = Stylesheet::parse("a { color: red; }");
-        let styled = StyledNode::style_tree(&dom, &sheet);
+        let styled = StyledNode::style_tree(dom, sheet);
         let body_or_a = find_tag(&styled, "a").expect("an <a> in the tree");
         assert_eq!(
             body_or_a.value("color"),
@@ -232,7 +233,7 @@ mod tests {
         let dom = Html::parse("<p id=lead class=intro>hi</p>");
         let sheet =
             Stylesheet::parse("p { color: red; } .into { color: green; } #lead { color: blue; }");
-        let styled = StyledNode::style_tree(&dom, &sheet);
+        let styled = StyledNode::style_tree(dom, sheet);
         let p = find_tag(&styled, "p").unwrap();
         assert_eq!(
             p.value("color"),
@@ -244,7 +245,7 @@ mod tests {
     fn inline_style_wins() {
         let dom = Html::parse("<p id=lead style='color: orange'>hi</p>");
         let sheet = Stylesheet::parse("#lead { color: blue; }");
-        let styled = StyledNode::style_tree(&dom, &sheet);
+        let styled = StyledNode::style_tree(dom, sheet);
         let p = find_tag(&styled, "p").unwrap();
         assert_eq!(
             p.value("color"),
@@ -256,7 +257,7 @@ mod tests {
     fn color_is_inherited() {
         let dom = Html::parse("<div style='color: green'><span>child</span></div>");
         let sheet = Stylesheet::parse("");
-        let styled = StyledNode::style_tree(&dom, &sheet);
+        let styled = StyledNode::style_tree(dom, sheet);
         let span = find_tag(&styled, "span").unwrap();
         assert_eq!(
             span.value("color"),
@@ -268,7 +269,7 @@ mod tests {
     fn ua_stylesheet_sets_display() {
         let dom = Html::parse("<div>a</div><span>b</span><script>x</script>");
         let sheet = Stylesheet::parse("");
-        let styled = StyledNode::style_tree(&dom, &sheet);
+        let styled = StyledNode::style_tree(dom, sheet);
 
         assert_eq!(find_tag(&styled, "div").unwrap().display(), Display::Block);
         assert_eq!(
@@ -285,7 +286,7 @@ mod tests {
     fn presentational_attributes_become_styles() {
         let dom = Html::parse("<table bgcolor=#ff6600 width=85%><tr><td>x</td></tr></table>");
         let sheet = Stylesheet::parse("");
-        let styled = StyledNode::style_tree(&dom, &sheet);
+        let styled = StyledNode::style_tree(dom, sheet);
         let table = find_tag(&styled, "table").unwrap();
         assert_eq!(
             table.value("background-color"),
@@ -301,7 +302,7 @@ mod tests {
     fn author_css_overrides_presentational_attribute() {
         let dom = Html::parse("<td bgcolor=red>x</td>");
         let sheet = Stylesheet::parse("td { background-color: green; }");
-        let styled = StyledNode::style_tree(&dom, &sheet);
+        let styled = StyledNode::style_tree(dom, sheet);
         let td = find_tag(&styled, "td").unwrap();
         assert_eq!(
             td.value("background-color"),
@@ -314,7 +315,7 @@ mod tests {
         assert_eq!(style("<html></html>", ""), "None");
     }
 
-    fn find_tag<'a, 'b>(node: &'a StyledNode<'a>, tag: &str) -> Option<&'b StyledNode<'a>> {
+    fn find_tag<'a>(node: &'a StyledNode, tag: &str) -> Option<&'a StyledNode> {
         if node.node.tag_name() == Some(tag) {
             return Some(node);
         }

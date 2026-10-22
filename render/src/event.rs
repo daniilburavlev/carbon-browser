@@ -1,5 +1,5 @@
-use crate::command::DisplayCommand;
+use parser::layout::LayoutBox;
 
 pub enum RenderEvent {
-    Render(Vec<DisplayCommand>),
+    Render(LayoutBox),
 }

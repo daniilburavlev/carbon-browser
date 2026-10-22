@@ -8,7 +8,11 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use crate::{command::build_display_list, event::RenderEvent, state::State};
+use crate::{
+    command::{build_display_commands, build_display_list},
+    event::RenderEvent,
+    state::State,
+};
 
 #[derive(Default)]
 pub(crate) struct App {
@@ -47,10 +51,13 @@ impl ApplicationHandler<RenderEvent> for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => state.surface.resize([size.width, size.height]),
             WindowEvent::RedrawRequested => {
-                if let Some(dl) = &state.dl
+                if let Some(layout_box) = &state.layout_box
                     && let Ok(frame) = state.surface.acquire()
                 {
-                    state.ctx.render(dl, &frame.target(Some(Color::WHITE)));
+                    let fonts = &mut state.fonts;
+                    let commands = build_display_commands(layout_box);
+                    let dl = build_display_list(&commands, fonts, state.scale_factor);
+                    state.ctx.render(&dl, &frame.target(Some(Color::WHITE)));
                     state.ctx.present(frame);
                 }
             }
@@ -59,12 +66,9 @@ impl ApplicationHandler<RenderEvent> for App {
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: RenderEvent) {
-        let RenderEvent::Render(commands) = event;
+        let RenderEvent::Render(layout_box) = event;
         if let Some(state) = self.state.as_mut() {
-            let fonts = &mut state.fonts;
-            let width = state.surface.size()[0] as f32;
-            let dl = build_display_list(&commands, fonts, state.scale_factor);
-            state.dl = Some(dl);
+            state.layout_box = Some(layout_box);
             state.window.request_redraw();
         }
     }

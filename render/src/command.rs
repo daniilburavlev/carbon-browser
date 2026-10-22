@@ -31,7 +31,7 @@ pub struct TextRun {
     pub color: Color,
 }
 
-pub fn build_display_commands(layout_root: &LayoutBox) -> Vec<DisplayCommand> {
+pub(crate) fn build_display_commands(layout_root: &LayoutBox) -> Vec<DisplayCommand> {
     let mut list = vec![];
     render_layout_box(&mut list, layout_root);
     list
@@ -204,7 +204,7 @@ mod tests {
     fn display_commands(html: &str, css: &str) -> Vec<DisplayCommand> {
         let dom = Html::parse(html);
         let sheet = Stylesheet::parse(css);
-        let styled = StyledNode::style_tree(&dom, &sheet);
+        let styled = StyledNode::style_tree(dom, sheet);
         let viewport = Dimensions {
             content: Rectangle {
                 x: 0.0,
@@ -215,7 +215,7 @@ mod tests {
             ..Default::default()
         };
         let metrics = crate::text::FontMetricsProvider::new();
-        let root = LayoutBox::tree(&styled, viewport, &metrics);
+        let root = LayoutBox::tree(styled, viewport, &metrics);
         build_display_commands(&root)
     }
 
@@ -249,11 +249,11 @@ mod tests {
         let html = Html::parse(html);
         let css = "div.first { background-color: red; width: 100px; height: 100px; }";
         let css = Stylesheet::parse(css);
-        let styled_node = StyledNode::style_tree(&html, &css);
+        let styled_node = StyledNode::style_tree(html, css);
         let viewport = Dimensions::default();
 
         let layout = LayoutBox::tree(
-            &styled_node,
+            styled_node,
             viewport,
             &crate::text::FontMetricsProvider::new(),
         );

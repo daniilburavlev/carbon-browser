@@ -7,10 +7,7 @@ use parser::{
     layout::{Dimensions, LayoutBox, Rectangle},
     style::StyledNode,
 };
-use render::{
-    command::build_display_commands, event::RenderEvent, render_loop::RenderLoop,
-    text::FontMetricsProvider,
-};
+use render::{event::RenderEvent, render_loop::RenderLoop, text::FontMetricsProvider};
 
 use crate::cli::Cli;
 
@@ -37,7 +34,7 @@ fn run_engine_with_html_css(html: &str, css: &str) -> anyhow::Result<()> {
     let css = Stylesheet::document_stylesheet(&html);
     // let css = Stylesheet::parse(css);
 
-    let styled = StyledNode::style_tree(&html, &css);
+    let styled = StyledNode::style_tree(html, css);
     let viewport = Dimensions {
         content: Rectangle {
             x: 0.0,
@@ -48,14 +45,13 @@ fn run_engine_with_html_css(html: &str, css: &str) -> anyhow::Result<()> {
         ..Default::default()
     };
     let metrics = FontMetricsProvider::new();
-    let layout = LayoutBox::tree(&styled, viewport, &metrics);
-    let commands = build_display_commands(&layout);
+    let layout = LayoutBox::tree(styled, viewport, &metrics);
 
     let render_loop = RenderLoop::new();
     let (mut tx, _) = render_loop.split();
 
     std::thread::spawn(move || {
-        tx.send(RenderEvent::Render(commands))
+        tx.send(RenderEvent::Render(layout))
             .expect("send new event");
     });
     render_loop.run();

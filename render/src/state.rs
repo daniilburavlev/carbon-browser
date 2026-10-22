@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use parser::layout::LayoutBox;
 use valo::{Context, DisplayList, FontCollection, Surface};
 use winit::window::Window;
 
@@ -9,7 +10,7 @@ pub(crate) struct State {
     pub(crate) window: Arc<Window>,
     pub(crate) surface: Surface,
     pub(crate) ctx: Context,
-    pub(crate) dl: Option<DisplayList>,
+    pub(crate) layout_box: Option<LayoutBox>,
     pub(crate) fonts: FontCollection,
     pub(crate) scale_factor: f32,
 }
@@ -45,7 +46,7 @@ impl State {
             window: window.clone(),
             surface,
             ctx: Context::new(device, queue),
-            dl: None,
+            layout_box: None,
             fonts,
             scale_factor,
         }
