@@ -282,6 +282,34 @@ mod tests {
     }
 
     #[test]
+    fn presentational_attributes_become_styles() {
+        let dom = Html::parse("<table bgcolor=#ff6600 width=85%><tr><td>x</td></tr></table>");
+        let sheet = Stylesheet::parse("");
+        let styled = StyledNode::style_tree(&dom, &sheet);
+        let table = find_tag(&styled, "table").unwrap();
+        assert_eq!(
+            table.value("background-color"),
+            Some(Value::ColorValue(css::Color::rgb(255, 102, 0)))
+        );
+        assert_eq!(
+            table.value("width"),
+            Some(Value::Length(85.0, css::Unit::Percent))
+        );
+    }
+
+    #[test]
+    fn author_css_overrides_presentational_attribute() {
+        let dom = Html::parse("<td bgcolor=red>x</td>");
+        let sheet = Stylesheet::parse("td { background-color: green; }");
+        let styled = StyledNode::style_tree(&dom, &sheet);
+        let td = find_tag(&styled, "td").unwrap();
+        assert_eq!(
+            td.value("background-color"),
+            Some(Value::ColorValue(css::Color::rgb(0, 128, 0)))
+        );
+    }
+
+    #[test]
     fn unmatched_color_is_none_at_root() {
         assert_eq!(style("<html></html>", ""), "None");
     }
