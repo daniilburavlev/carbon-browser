@@ -42,9 +42,9 @@ impl<K: Eq + Hash + Clone, V: Clone> Default for Cache<K, V> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use std::thread;
     use std::time::Duration;
-    use super::*;
 
     #[test]
     fn cache_invalidation() {

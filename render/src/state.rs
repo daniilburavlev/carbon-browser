@@ -1,16 +1,17 @@
 use std::sync::Arc;
 
 use parser::layout::LayoutBox;
-use valo::{Context, DisplayList, FontCollection, Surface};
+use valo::{Context, FontCollection, Surface};
 use winit::window::Window;
 
-use crate::text::fonts;
+use crate::{page::Page, text::fonts};
 
 pub(crate) struct State {
     pub(crate) window: Arc<Window>,
     pub(crate) surface: Surface,
     pub(crate) ctx: Context,
     pub(crate) layout_box: Option<LayoutBox>,
+    pub(crate) page: Option<Page>,
     pub(crate) fonts: FontCollection,
     pub(crate) scale_factor: f32,
 }
@@ -47,8 +48,24 @@ impl State {
             surface,
             ctx: Context::new(device, queue),
             layout_box: None,
+            page: None,
             fonts,
             scale_factor,
         }
+    }
+
+    pub(crate) fn viewport(&self) -> (f32, f32) {
+        let [width, height] = self.surface.size();
+        (
+            width as f32 / self.scale_factor,
+            height as f32 / self.scale_factor,
+        )
+    }
+
+    pub(crate) fn set_page(&mut self, layout_box: LayoutBox) {
+        let viewport = self.viewport();
+        let mut page = Page::new(layout_box, viewport);
+        page.rebuild(&mut self.fonts, self.scale_factor);
+        self.page = Some(page);
     }
 }

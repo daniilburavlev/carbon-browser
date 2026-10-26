@@ -43,9 +43,11 @@ render = { path = "render" }
 syn = { version = "3", features = ["full"] }
 thiserror = "2.0"
 tokio = { version = "1.53", features = ["full"] }
+tokio-rustls = "0.26"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 url = "2.5"
 valo = "0.9"
 wgpu = "30.0"
 winit = "0.30"
+webpki-roots = "1"

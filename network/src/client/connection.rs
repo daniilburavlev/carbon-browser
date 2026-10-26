@@ -8,23 +8,30 @@ use std::{
 
 use common::{AppResult, error::AppError};
 use tokio::{io::BufReader, net::TcpStream, sync::Mutex};
+use tokio_rustls::{TlsConnector, client::TlsStream, rustls::pki_types::ServerName};
 
-use crate::client::{HttpReqWrite, HttpResRead, request::Request, response::Response};
+use crate::{
+    client::{HttpReqWrite, HttpResRead, request::Request, response::Response},
+    url::{Url, schema::Schema},
+};
 
 enum Stream {
     Tcp(BufReader<TcpStream>),
+    Tls(BufReader<TlsStream<TcpStream>>),
 }
 
 impl Stream {
     async fn write(&mut self, request: &Request) -> AppResult<()> {
         match self {
             Self::Tcp(tcp) => request.write(tcp).await,
+            Self::Tls(tls) => request.write(tls).await,
         }
     }
 
     async fn read(&mut self) -> AppResult<Response> {
         match self {
             Self::Tcp(tcp) => Response::read(tcp).await,
+            Self::Tls(tls) => Response::read(tls).await,
         }
     }
 }
@@ -37,10 +44,37 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-    pub async fn connect(addr: SocketAddr) -> AppResult<Self> {
+    pub(crate) async fn connect(
+        connector: &TlsConnector,
+        url: &Url,
+        addr: SocketAddr,
+    ) -> AppResult<Self> {
+        match url.schema() {
+            Some(Schema::Http) | None => Self::tcp(addr).await,
+            Some(Schema::Https) => {
+                let domain = url.host().cloned().unwrap_or_default();
+                Self::tls(connector, domain, addr).await
+            }
+            _ => Err(AppError::invalid_argument("invalid connection type")),
+        }
+    }
+
+    async fn tcp(addr: SocketAddr) -> AppResult<Self> {
         let stream = TcpStream::connect(addr).await?;
         let stream = Stream::Tcp(BufReader::new(stream));
         Ok(Connection {
+            addr,
+            stream: Arc::new(Mutex::new(stream)),
+            max: Arc::new(AtomicI32::new(-1)),
+        })
+    }
+
+    async fn tls(connector: &TlsConnector, domain: String, addr: SocketAddr) -> AppResult<Self> {
+        let stream = TcpStream::connect(addr).await?;
+        let domain = ServerName::try_from(domain).map_err(|e| AppError::IO(e.to_string()))?;
+        let stream = connector.connect(domain, stream).await?;
+        let stream = Stream::Tls(BufReader::new(stream));
+        Ok(Self {
             addr,
             stream: Arc::new(Mutex::new(stream)),
             max: Arc::new(AtomicI32::new(-1)),

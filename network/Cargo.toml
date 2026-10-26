@@ -13,7 +13,9 @@ common.workspace = true
 rand.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tracing.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

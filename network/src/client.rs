@@ -1,15 +1,18 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use cache::{Cache, Ref};
 use common::{AppResult, error::AppError};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
+use crate::client::headers::Headers;
+use crate::url::TryIntoUrl;
 use crate::{
     client::{connection::Connection, method::Method, request::Request, response::Response},
     url::Url,
 };
-use crate::client::headers::Headers;
-use crate::url::TryIntoUrl;
 
 mod connection;
 pub mod headers;
@@ -24,19 +27,26 @@ const TIMEOUT: i32 = 60;
 const GET_TTL: i64 = 30;
 const MAX_REDIRECTS: usize = 256;
 
-#[derive(Default)]
 pub struct Client {
     addresses: Cache<String, Vec<SocketAddr>>,
     connections: Cache<SocketAddr, Connection>,
     responses: Cache<Request, Response>,
+    connector: TlsConnector,
 }
 
 impl Client {
     pub fn new() -> Self {
+        let mut root_cert_store = RootCertStore::empty();
+        root_cert_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let config = ClientConfig::builder()
+            .with_root_certificates(root_cert_store)
+            .with_no_client_auth();
+        let connector = TlsConnector::from(Arc::new(config));
         Self {
             addresses: Cache::new(),
             connections: Cache::new(),
             responses: Cache::new(),
+            connector,
         }
     }
 
@@ -69,7 +79,8 @@ impl Client {
     }
 
     pub async fn get(&mut self, url: impl TryIntoUrl, headers: Headers) -> AppResult<Response> {
-        self.request(Request::new(url, Method::Get, headers, None)?).await
+        self.request(Request::new(url, Method::Get, headers, None)?)
+            .await
     }
 
     fn cache_connection(&self, response: &Response, connection: Connection) {
@@ -110,13 +121,19 @@ impl Client {
         }
         let mut connection = None::<Connection>;
         for addr in addrs.value().0.iter() {
-            match Connection::connect(*addr).await {
+            match Connection::connect(&self.connector, url, *addr).await {
                 Ok(conn) => connection = Some(conn),
                 Err(e) => tracing::warn!("{}", e),
             }
         }
         drop(addrs);
         connection.ok_or(AppError::invalid_state("CANNOTCONNECT"))
+    }
+}
+
+impl Default for Client {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

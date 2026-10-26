@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use parser::{
     css::{Color, Value},
     layout::{LayoutBox, Rectangle},
@@ -8,6 +10,7 @@ use valo::{
     DisplayList, DisplayListBuilder, DrawParagraphExt, FontCollection, Paint, ParagraphBuilder,
     Rect, TextStyle,
 };
+use wgpu::naga::BuiltIn::ViewIndex;
 
 use crate::text::family_for;
 
@@ -184,6 +187,23 @@ pub(crate) fn build_display_list(
             }
         }
     }
+    b.build()
+}
+
+pub(crate) fn build_viewport_list(
+    content: &Arc<DisplayList>,
+    offset: (f32, f32),
+    viewport: (f32, f32),
+) -> DisplayList {
+    let mut b = DisplayListBuilder::new();
+    b.save();
+    b.clip_rect(
+        Rect::new(0.0, 0.0, viewport.0, viewport.1),
+        valo::ClipOp::Intersect,
+    );
+    b.translate(-offset.0, -offset.1);
+    b.draw_display_list(content);
+    b.restore();
     b.build()
 }
 
