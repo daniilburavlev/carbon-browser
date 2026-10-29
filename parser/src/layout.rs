@@ -47,7 +47,6 @@ impl PageLayout {
         } else {
             return;
         };
-
         let mut flow = InlineFlow::new(origin.x, origin.y, origin.width, metrics);
         for id in &children {
             if let Some(child) = self.layouts.get(id) {
@@ -55,11 +54,20 @@ impl PageLayout {
             }
         }
         flow.finish();
-
         if let Some(layout) = self.layouts.get_mut(&node_id) {
             layout.fragments = flow.fragments;
             layout.dimensions.content.height = flow.height;
         }
+    }
+
+    fn layout_block_children(&mut self, metrics: &dyn FontMetrics) {
+        let mut content_height: f32 = 0.0;
+        let self_dims = self.dimensions;
+        for child in &mut self.children {
+            child.layout(self_dims_with_height(self_dims, content_height), metrics);
+            content_height += child.dimensions.margin_box().height;
+        }
+        self.dimensions.content.height = content_height;
     }
 }
 
@@ -287,16 +295,6 @@ impl LayoutBox {
 
         d.content.x = content_x;
         d.content.y = content_y;
-    }
-
-    fn layout_block_children(&mut self, metrics: &dyn FontMetrics) {
-        let mut content_height: f32 = 0.0;
-        let self_dims = self.dimensions;
-        for child in &mut self.children {
-            child.layout(self_dims_with_height(self_dims, content_height), metrics);
-            content_height += child.dimensions.margin_box().height;
-        }
-        self.dimensions.content.height = content_height;
     }
 
     fn calculate_block_height(&mut self) {
