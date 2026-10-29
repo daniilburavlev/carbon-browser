@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use parser::{
     css::{Color, Value},
-    layout::{LayoutBox, Rectangle},
+    layout::{LayoutBox, rectangle::Rectangle},
     style::StyledNode,
     text::FontFace,
 };
@@ -10,7 +10,6 @@ use valo::{
     DisplayList, DisplayListBuilder, DrawParagraphExt, FontCollection, Paint, ParagraphBuilder,
     Rect, TextStyle,
 };
-use wgpu::naga::BuiltIn::ViewIndex;
 
 use crate::text::family_for;
 
@@ -217,7 +216,11 @@ fn scale(source: f32, scale_factor: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use parser::{css::Stylesheet, html::Html, layout::Dimensions};
+    use parser::{
+        css::Stylesheet,
+        html::Html,
+        layout::{dimensions::Dimensions, rectangle::Rectangle},
+    };
 
     use super::*;
 

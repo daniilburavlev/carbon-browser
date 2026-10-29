@@ -1,56 +1,65 @@
 use crate::{
     css::{Color, Value},
     html::Node,
+    layout::dimensions::Dimensions,
     style::{Display, StyledNode},
     text::{FontFace, FontMetrics, InlineFragment},
 };
+use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Rectangle {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
+pub mod dimensions;
+pub mod edge_sizes;
+pub mod node;
+pub mod rectangle;
+
+#[derive(Clone, Debug)]
+pub struct PageLayout {
+    id_gen: NodeIdGen,
+    layouts: HashMap<NodeId, LayoutBox>,
+    root_id: NodeId,
 }
 
-impl Rectangle {
-    pub fn expanded_by(self, edge: EdgeSizes) -> Self {
-        Self {
-            x: self.x - edge.left,
-            y: self.y - edge.top,
-            width: self.width + edge.left + edge.right,
-            height: self.height + edge.top + edge.bottom,
+impl PageLayout {
+    pub fn new(node: StyledNode, mut viewport: Dimensions, metrics: &dyn FontMetrics) -> Self {
+        let id_gen = NodeIdGen::default();
+        viewport.content.height = 0.0;
+        let mut layouts = HashMap::new();
+        let root_id = build_layout_tree(&id_gen, &mut layouts, node);
+        let mut page_layout = Self {
+            id_gen,
+            layouts,
+            root_id: NodeId(0),
+        };
+        page_layout.layout_inline(root_id, viewport, metrics);
+        page_layout
+    }
+
+    fn layout_inline(
+        &mut self,
+        node_id: NodeId,
+        containing_block: Dimensions,
+        metrics: &dyn FontMetrics,
+    ) {
+        let (origin, children) = if let Some(layout) = self.layouts.get_mut(&node_id) {
+            layout.calculate_block_width(containing_block);
+            layout.calculate_block_position(containing_block);
+            (layout.dimensions.content, layout.children.clone())
+        } else {
+            return;
+        };
+
+        let mut flow = InlineFlow::new(origin.x, origin.y, origin.width, metrics);
+        for id in &children {
+            if let Some(child) = self.layouts.get(id) {
+                flow.add_box(child);
+            }
         }
-    }
-}
+        flow.finish();
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct EdgeSizes {
-    pub left: f32,
-    pub right: f32,
-    pub top: f32,
-    pub bottom: f32,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Dimensions {
-    pub content: Rectangle,
-    pub padding: EdgeSizes,
-    pub border: EdgeSizes,
-    pub margin: EdgeSizes,
-}
-
-impl Dimensions {
-    pub fn padding_box(self) -> Rectangle {
-        self.content.expanded_by(self.padding)
-    }
-
-    pub fn border_box(self) -> Rectangle {
-        self.padding_box().expanded_by(self.border)
-    }
-
-    pub fn margin_box(self) -> Rectangle {
-        self.border_box().expanded_by(self.margin)
+        if let Some(layout) = self.layouts.get_mut(&node_id) {
+            layout.fragments = flow.fragments;
+            layout.dimensions.content.height = flow.height;
+        }
     }
 }
 
@@ -58,7 +67,7 @@ impl Dimensions {
 pub struct LayoutBox {
     pub dimensions: Dimensions,
     pub box_type: BoxType,
-    pub children: Vec<LayoutBox>,
+    pub children: Vec<NodeId>,
     /// Positioned text produced whtn this box runs on inline formatting
     /// context. only anonymous/inline boxes fill this in' the renderer reads
     /// it to draw glyphs.
@@ -66,11 +75,11 @@ pub struct LayoutBox {
 }
 
 impl LayoutBox {
-    pub fn tree(node: StyledNode, mut viewport: Dimensions, metrics: &dyn FontMetrics) -> Self {
-        viewport.content.height = 0.0;
-        let mut root = build_layout_tree(node);
-        root.layout(viewport, metrics);
-        root
+    pub fn styled_node(&self) -> Option<&StyledNode> {
+        match &self.box_type {
+            BoxType::Block(node) | BoxType::Inline(node) => Some(node),
+            BoxType::Anonymous => None,
+        }
     }
 
     fn new(box_type: BoxType) -> Self {
@@ -82,33 +91,42 @@ impl LayoutBox {
         }
     }
 
-    pub fn styled_node(&self) -> Option<&StyledNode> {
-        match &self.box_type {
-            BoxType::Block(node) | BoxType::Inline(node) => Some(node),
-            BoxType::Anonymous => None,
-        }
-    }
-
-    fn inline_container(&mut self) -> &mut LayoutBox {
-        let need_new = !matches!(
-            self.children.last().map(|c| &c.box_type),
-            Some(BoxType::Anonymous) | Some(BoxType::Inline(_))
-        );
+    fn inline_container<'a>(
+        &mut self,
+        id_gen: &NodeIdGen,
+        layouts: &'a mut HashMap<NodeId, LayoutBox>,
+    ) -> &'a mut LayoutBox {
+        let need_new = if let Some(last) = self.children.last()
+            && let Some(last) = layouts.get(last)
+            && matches!(last.box_type, BoxType::Anonymous | BoxType::Inline(_))
+        {
+            false
+        } else {
+            true
+        };
         if need_new {
-            self.children.push(LayoutBox::new(BoxType::Anonymous));
+            let id = id_gen.next();
+            layouts.insert(id, LayoutBox::new(BoxType::Anonymous));
+            self.children.push(id);
         }
-        self.children.last_mut().unwrap()
+        let id = self.children.last().unwrap();
+        layouts.get_mut(id).unwrap()
     }
 
-    pub fn layout(&mut self, containing_block: Dimensions, metrics: &dyn FontMetrics) {
+    pub fn layout(
+        &mut self,
+        layouts: &HashMap<NodeId, LayoutBox>,
+        containing_block: Dimensions,
+        metrics: &dyn FontMetrics,
+    ) {
         match self.box_type {
             BoxType::Block(_) => self.layout_block(containing_block, metrics),
-            // An anounymous box holds a run of inline content: it runs an inline
+            // An anonymous box holds a run of inline content: it runs an inline
             // formatting context, flowing text into lines. A bare inline box
             // reaching layout() (an inline directly under the roor) is treated
             // the same way
             BoxType::Anonymous | BoxType::Inline(_) => {
-                self.layout_inline(containing_block, metrics)
+                self.layout_inline(layouts, containing_block, metrics)
             }
         }
     }
@@ -120,14 +138,21 @@ impl LayoutBox {
         self.calculate_block_height();
     }
 
-    fn layout_inline(&mut self, containing_block: Dimensions, metrics: &dyn FontMetrics) {
+    fn layout_inline(
+        &mut self,
+        layouts: &HashMap<NodeId, LayoutBox>,
+        containing_block: Dimensions,
+        metrics: &dyn FontMetrics,
+    ) {
         self.calculate_block_width(containing_block);
         self.calculate_block_position(containing_block);
 
         let origin = self.dimensions.content;
         let mut flow = InlineFlow::new(origin.x, origin.y, origin.width, metrics);
-        for child in &self.children {
-            flow.add_box(child);
+        for id in &self.children {
+            if let Some(child) = layouts.get(id) {
+                flow.add_box(child);
+            }
         }
         flow.finish();
         self.fragments = flow.fragments;
@@ -308,6 +333,7 @@ enum LengthOrAuto {
     Auto,
 }
 
+use crate::layout::node::{NodeId, NodeIdGen};
 use LengthOrAuto::{Auto, Length};
 
 impl LengthOrAuto {
@@ -544,24 +570,31 @@ pub enum BoxType {
     Anonymous,
 }
 
-fn build_layout_tree(mut style_node: StyledNode) -> LayoutBox {
+fn build_layout_tree(
+    id_gen: &NodeIdGen,
+    layouts: &mut HashMap<NodeId, LayoutBox>,
+    mut style_node: StyledNode,
+) -> NodeId {
+    let id = id_gen.next();
     let children = std::mem::take(&mut style_node.children);
     let mut root = LayoutBox::new(match effective_display(&style_node) {
         Display::Inline => BoxType::Inline(style_node),
         _ => BoxType::Block(style_node),
     });
-
     for child in children {
         match effective_display(&child) {
             Display::None => {}
-            Display::Inline => root
-                .inline_container()
+            Display::Inline => {
+                let child = build_layout_tree(id_gen, layouts, child);
+                root.inline_container(id_gen, layouts).children.push(child);
+            }
+            _ => root
                 .children
-                .push(build_layout_tree(child)),
-            _ => root.children.push(build_layout_tree(child)),
+                .push(build_layout_tree(id_gen, layouts, child)),
         }
     }
-    root
+    layouts.insert(id, root);
+    id
 }
 
 fn effective_display(node: &StyledNode) -> Display {
@@ -604,7 +637,7 @@ fn print_box(b: &LayoutBox, depth: usize, out: &mut String) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{css::Stylesheet, html::Html, text::LineMetrics};
+    use crate::{css::Stylesheet, html::Html, layout::rectangle::Rectangle, text::LineMetrics};
 
     use super::*;
 

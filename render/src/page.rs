@@ -97,7 +97,7 @@ impl Page {
     }
 
     pub(crate) fn max_scroll_x(&self) -> f32 {
-        (self.content_width - self.content_width).max(0.0)
+        (self.content_width - self.viewport_width).max(0.0)
     }
 
     pub(crate) fn max_scroll_y(&self) -> f32 {

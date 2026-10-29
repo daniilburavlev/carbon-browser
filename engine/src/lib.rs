@@ -4,7 +4,7 @@ use clap::Parser;
 use parser::{
     css::Stylesheet,
     html::Html,
-    layout::{Dimensions, LayoutBox, Rectangle},
+    layout::{LayoutBox, dimensions::Dimensions, rectangle::Rectangle},
     style::StyledNode,
 };
 use render::{event::RenderEvent, render_loop::RenderLoop, text::FontMetricsProvider};
