@@ -21,53 +21,113 @@ pub struct PageLayout {
 
 impl PageLayout {
     pub fn new(node: StyledNode, mut viewport: Dimensions, metrics: &dyn FontMetrics) -> Self {
-        let id_gen = NodeIdGen::default();
         viewport.content.height = 0.0;
-        let mut layouts = HashMap::new();
-        let root_id = build_layout_tree(&id_gen, &mut layouts, node);
         let mut page_layout = Self {
-            id_gen,
-            layouts,
+            id_gen: NodeIdGen::default(),
+            layouts: HashMap::new(),
             root_id: NodeId(0),
         };
-        page_layout.layout_inline(root_id, viewport, metrics);
+        let root_id = build_layout_tree(&page_layout.id_gen, &mut page_layout.layouts, node);
+        page_layout.root_id = root_id;
+        page_layout.layout_tree(root_id, viewport, metrics);
         page_layout
     }
 
-    fn layout_inline(
+    /// Id of the root box.
+    pub fn root(&self) -> NodeId {
+        self.root_id
+    }
+
+    /// Look up a box by its node id. O(1).
+    pub fn get(&self, id: NodeId) -> Option<&LayoutBox> {
+        self.layouts.get(&id)
+    }
+
+    /// Child ids of the box belonging to `id`, in layout order.
+    pub fn children(&self, id: NodeId) -> &[NodeId] {
+        self.layouts
+            .get(&id)
+            .map(|layout| layout.children.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Debug dump of the whole box tree, indented by depth.
+    pub fn tree_to_string(&self) -> String {
+        let mut out = String::new();
+        print_box(&self.layouts, self.root_id, 0, &mut out);
+        out
+    }
+
+    /// Lays out the subtree rooted at `node_id`: first computes the box's own
+    /// dimensions, then dispatches to block or inline layout for its children.
+    fn layout_tree(
         &mut self,
         node_id: NodeId,
         containing_block: Dimensions,
         metrics: &dyn FontMetrics,
     ) {
-        let (origin, children) = if let Some(layout) = self.layouts.get_mut(&node_id) {
+        let is_block = if let Some(layout) = self.layouts.get_mut(&node_id) {
             layout.calculate_block_width(containing_block);
             layout.calculate_block_position(containing_block);
+            matches!(layout.box_type, BoxType::Block(_))
+        } else {
+            return;
+        };
+        if is_block {
+            self.layout_block_children(node_id, metrics);
+            if let Some(layout) = self.layouts.get_mut(&node_id) {
+                layout.calculate_block_height();
+            }
+        } else {
+            self.layout_inline(node_id, metrics);
+        }
+    }
+
+    fn layout_inline(&mut self, node_id: NodeId, metrics: &dyn FontMetrics) {
+        let (origin, children) = if let Some(layout) = self.layouts.get(&node_id) {
             (layout.dimensions.content, layout.children.clone())
         } else {
             return;
         };
-        let mut flow = InlineFlow::new(origin.x, origin.y, origin.width, metrics);
+        let mut flow = InlineFlow::new(origin.x, origin.y, origin.width, metrics, &self.layouts);
         for id in &children {
             if let Some(child) = self.layouts.get(id) {
                 flow.add_box(child);
             }
         }
         flow.finish();
+        let fragments = flow.fragments;
+        let height = flow.height;
         if let Some(layout) = self.layouts.get_mut(&node_id) {
-            layout.fragments = flow.fragments;
-            layout.dimensions.content.height = flow.height;
+            layout.fragments = fragments;
+            layout.dimensions.content.height = height;
         }
     }
 
-    fn layout_block_children(&mut self, metrics: &dyn FontMetrics) {
+    fn layout_block_children(&mut self, node_id: NodeId, metrics: &dyn FontMetrics) {
+        let self_dims = match self.layouts.get(&node_id) {
+            Some(layout) => layout.dimensions,
+            None => return,
+        };
+        let children = self
+            .layouts
+            .get(&node_id)
+            .map(|layout| layout.children.clone())
+            .unwrap_or_default();
         let mut content_height: f32 = 0.0;
-        let self_dims = self.dimensions;
-        for child in &mut self.children {
-            child.layout(self_dims_with_height(self_dims, content_height), metrics);
-            content_height += child.dimensions.margin_box().height;
+        for child in children {
+            self.layout_tree(
+                child,
+                self_dims_with_height(self_dims, content_height),
+                metrics,
+            );
+            if let Some(child_layout) = self.layouts.get(&child) {
+                content_height += child_layout.dimensions.margin_box().height;
+            }
         }
-        self.dimensions.content.height = content_height;
+        if let Some(layout) = self.layouts.get_mut(&node_id) {
+            layout.dimensions.content.height = content_height;
+        }
     }
 }
 
@@ -119,52 +179,6 @@ impl LayoutBox {
         }
         let id = self.children.last().unwrap();
         layouts.get_mut(id).unwrap()
-    }
-
-    pub fn layout(
-        &mut self,
-        layouts: &HashMap<NodeId, LayoutBox>,
-        containing_block: Dimensions,
-        metrics: &dyn FontMetrics,
-    ) {
-        match self.box_type {
-            BoxType::Block(_) => self.layout_block(containing_block, metrics),
-            // An anonymous box holds a run of inline content: it runs an inline
-            // formatting context, flowing text into lines. A bare inline box
-            // reaching layout() (an inline directly under the roor) is treated
-            // the same way
-            BoxType::Anonymous | BoxType::Inline(_) => {
-                self.layout_inline(layouts, containing_block, metrics)
-            }
-        }
-    }
-
-    fn layout_block(&mut self, containing_block: Dimensions, metrics: &dyn FontMetrics) {
-        self.calculate_block_width(containing_block);
-        self.calculate_block_position(containing_block);
-        self.layout_block_children(metrics);
-        self.calculate_block_height();
-    }
-
-    fn layout_inline(
-        &mut self,
-        layouts: &HashMap<NodeId, LayoutBox>,
-        containing_block: Dimensions,
-        metrics: &dyn FontMetrics,
-    ) {
-        self.calculate_block_width(containing_block);
-        self.calculate_block_position(containing_block);
-
-        let origin = self.dimensions.content;
-        let mut flow = InlineFlow::new(origin.x, origin.y, origin.width, metrics);
-        for id in &self.children {
-            if let Some(child) = layouts.get(id) {
-                flow.add_box(child);
-            }
-        }
-        flow.finish();
-        self.fragments = flow.fragments;
-        self.dimensions.content.height = flow.height;
     }
 
     fn calculate_block_width(&mut self, containing_block: Dimensions) {
@@ -331,7 +345,9 @@ enum LengthOrAuto {
     Auto,
 }
 
-use crate::layout::node::{NodeId, NodeIdGen};
+pub use node::NodeId;
+
+use node::NodeIdGen;
 use LengthOrAuto::{Auto, Length};
 
 impl LengthOrAuto {
@@ -420,8 +436,9 @@ struct PendingFragment {
     line_height: f32,
 }
 
-/// Flows inline content into wrapped lines, accumlating [`InlineFragment`]s.
+/// Flows inline content into wrapped lines, accumulation [`InlineFragment`]s.
 struct InlineFlow<'m> {
+    layouts: &'m HashMap<NodeId, LayoutBox>,
     metrics: &'m dyn FontMetrics,
     line_start_x: f32,
     origin_y: f32,
@@ -436,8 +453,15 @@ struct InlineFlow<'m> {
 }
 
 impl<'m> InlineFlow<'m> {
-    fn new(x: f32, y: f32, avail: f32, metrics: &'m dyn FontMetrics) -> Self {
+    fn new(
+        x: f32,
+        y: f32,
+        avail: f32,
+        metrics: &'m dyn FontMetrics,
+        layouts: &'m HashMap<NodeId, LayoutBox>,
+    ) -> Self {
         Self {
+            layouts,
             metrics,
             line_start_x: x,
             origin_y: y,
@@ -463,7 +487,9 @@ impl<'m> InlineFlow<'m> {
             }
         }
         for child in &b.children {
-            self.add_box(child);
+            if let Some(child) = self.layouts.get(child) {
+                self.add_box(child);
+            }
         }
     }
 
@@ -610,13 +636,10 @@ fn is_block_level(node: &StyledNode) -> bool {
     }
 }
 
-pub fn box_tree_to_string(root: &LayoutBox) -> String {
-    let mut out = String::new();
-    print_box(root, 0, &mut out);
-    out
-}
-
-fn print_box(b: &LayoutBox, depth: usize, out: &mut String) {
+fn print_box(layouts: &HashMap<NodeId, LayoutBox>, id: NodeId, depth: usize, out: &mut String) {
+    let Some(b) = layouts.get(&id) else {
+        return;
+    };
     let indent = "  ".repeat(depth);
     let label = match &b.box_type {
         BoxType::Block(n) => format!("block <{}>", n.node.tag_name().unwrap_or("?")),
@@ -629,7 +652,7 @@ fn print_box(b: &LayoutBox, depth: usize, out: &mut String) {
         c.x, c.y, c.width, c.height
     ));
     for child in &b.children {
-        print_box(child, depth + 1, out);
+        print_box(layouts, *child, depth + 1, out);
     }
 }
 
@@ -657,7 +680,7 @@ mod tests {
         }
     }
 
-    fn layout_box(styled: StyledNode, width: f32) -> LayoutBox {
+    fn layout_box(styled: StyledNode, width: f32) -> PageLayout {
         let viewport = Dimensions {
             content: Rectangle {
                 x: 0.0,
@@ -667,21 +690,26 @@ mod tests {
             },
             ..Default::default()
         };
-        LayoutBox::tree(styled, viewport, &TestFonts)
+        PageLayout::new(styled, viewport, &TestFonts)
     }
 
     fn layout(html: &str, css: &str, width: f32) -> String {
         let dom = Html::parse(html);
         let sheet = Stylesheet::parse(css);
         let styled = StyledNode::style_tree(dom, sheet);
-        box_tree_to_string(&layout_box(styled, width))
+        layout_box(styled, width).tree_to_string()
     }
 
-    fn all_fragments(b: &LayoutBox, out: &mut Vec<InlineFragment>) {
-        out.extend(b.fragments.iter().cloned());
-        for c in &b.children {
-            all_fragments(c, out);
+    fn all_fragments(page: &PageLayout, out: &mut Vec<InlineFragment>) {
+        fn walk(page: &PageLayout, id: NodeId, out: &mut Vec<InlineFragment>) {
+            if let Some(b) = page.get(id) {
+                out.extend(b.fragments.iter().cloned());
+                for c in &b.children {
+                    walk(page, *c, out);
+                }
+            }
         }
+        walk(page, page.root(), out);
     }
 
     #[test]

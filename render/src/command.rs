@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use parser::{
     css::{Color, Value},
-    layout::{LayoutBox, rectangle::Rectangle},
+    layout::{LayoutBox, NodeId, PageLayout, rectangle::Rectangle},
     style::StyledNode,
     text::FontFace,
 };
@@ -33,18 +33,21 @@ pub struct TextRun {
     pub color: Color,
 }
 
-pub(crate) fn build_display_commands(layout_root: &LayoutBox) -> Vec<DisplayCommand> {
+pub(crate) fn build_display_commands(page: &PageLayout) -> Vec<DisplayCommand> {
     let mut list = vec![];
-    render_layout_box(&mut list, layout_root);
+    render_layout_box(&mut list, page, page.root());
     list
 }
 
-fn render_layout_box(list: &mut Vec<DisplayCommand>, layout_box: &LayoutBox) {
+fn render_layout_box(list: &mut Vec<DisplayCommand>, page: &PageLayout, id: NodeId) {
+    let Some(layout_box) = page.get(id) else {
+        return;
+    };
     render_background(list, layout_box);
     render_borders(list, layout_box);
     render_text(list, layout_box);
-    for child in &layout_box.children {
-        render_layout_box(list, child);
+    for child in page.children(id) {
+        render_layout_box(list, page, *child);
     }
 }
 
@@ -238,7 +241,7 @@ mod tests {
             ..Default::default()
         };
         let metrics = crate::text::FontMetricsProvider::new();
-        let root = LayoutBox::tree(styled, viewport, &metrics);
+        let root = PageLayout::new(styled, viewport, &metrics);
         build_display_commands(&root)
     }
 
@@ -275,7 +278,7 @@ mod tests {
         let styled_node = StyledNode::style_tree(html, css);
         let viewport = Dimensions::default();
 
-        let layout = LayoutBox::tree(
+        let layout = PageLayout::new(
             styled_node,
             viewport,
             &crate::text::FontMetricsProvider::new(),
