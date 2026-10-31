@@ -712,7 +712,7 @@ mod tests {
         }
     }
 
-    fn layout_box(styled: StyledNode, width: f32) -> PageLayout {
+    fn page_layout(styled: StyledNode, width: f32) -> PageLayout {
         let viewport = Dimensions {
             content: Rectangle {
                 x: 0.0,
@@ -729,7 +729,7 @@ mod tests {
         let dom = Html::parse(html);
         let sheet = Stylesheet::parse(css);
         let styled = StyledNode::style_tree(dom, sheet);
-        layout_box(styled, width).tree_to_string()
+        page_layout(styled, width).tree_to_string()
     }
 
     fn all_fragments(page: &PageLayout, out: &mut Vec<InlineFragment>) {
@@ -790,7 +790,7 @@ mod tests {
         let dom = Html::parse("<p>one two three four five</p>");
         let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
         let styled = StyledNode::style_tree(dom, sheet);
-        let lb = layout_box(styled, 40.0);
+        let lb = page_layout(styled, 40.0);
         let mut frags = vec![];
         all_fragments(&lb, &mut frags);
         let distinct_baselines: std::collections::BTreeSet<i32> =
@@ -807,7 +807,7 @@ mod tests {
         let dom = Html::parse("<p>line one<br>line two</p>");
         let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
         let styled = StyledNode::style_tree(dom, sheet);
-        let lb = layout_box(styled, 400.0);
+        let lb = page_layout(styled, 400.0);
         let mut frags = vec![];
         all_fragments(&lb, &mut frags);
         let one = frags.iter().find(|f| f.text == "one").unwrap().baseline;
@@ -820,7 +820,7 @@ mod tests {
         let dom = Html::parse("<p>html world</p>");
         let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
         let styled = StyledNode::style_tree(dom, sheet);
-        let lb = layout_box(styled, 400.0);
+        let lb = page_layout(styled, 400.0);
         let mut frags = vec![];
         all_fragments(&lb, &mut frags);
         assert_eq!(frags.len(), 2);
@@ -837,7 +837,7 @@ mod tests {
         let dom = Html::parse("<p>plain <b>strong</b> <i>slanted</i></p>");
         let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
         let styled = StyledNode::style_tree(dom, sheet);
-        let lb = layout_box(styled, 400.0);
+        let lb = page_layout(styled, 400.0);
         let mut frags = vec![];
         all_fragments(&lb, &mut frags);
         assert!(
@@ -854,6 +854,27 @@ mod tests {
             frags
                 .iter()
                 .any(|f| f.text == "slanted" && f.face == FontFace::Italic)
+        );
+    }
+
+    #[test]
+    fn rtree_indexing() {
+        let dom = Html::parse("<div>Hello world</div>");
+        let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
+        let styled = StyledNode::style_tree(dom, sheet);
+        let pl = page_layout(styled, 400.0);
+        let layout = pl
+            .find_by_position(Point::new(5f32, 2f32))
+            .expect("found 'Hello world' text");
+        assert_eq!(layout.fragments.len(), 2);
+        assert_eq!(
+            layout
+                .fragments
+                .iter()
+                .map(|f| f.text.as_str())
+                .collect::<Vec<&str>>()
+                .join(" "),
+            "Hello world"
         );
     }
 }
