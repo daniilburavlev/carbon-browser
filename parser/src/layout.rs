@@ -1,7 +1,7 @@
 use crate::{
     css::{Color, Value},
     html::Node,
-    layout::dimensions::Dimensions,
+    layout::{dimensions::Dimensions, surface::PageArea},
     style::{Display, StyledNode},
     text::{FontFace, FontMetrics, InlineFragment},
 };
@@ -11,10 +11,12 @@ pub mod dimensions;
 pub mod edge_sizes;
 pub mod node;
 pub mod rectangle;
+pub mod surface;
 
 #[derive(Clone, Debug)]
 pub struct PageLayout {
     id_gen: NodeIdGen,
+    rtree: RTree<PageArea>,
     layouts: HashMap<NodeId, LayoutBox>,
     root_id: NodeId,
 }
@@ -24,12 +26,14 @@ impl PageLayout {
         viewport.content.height = 0.0;
         let mut page_layout = Self {
             id_gen: NodeIdGen::default(),
+            rtree: RTree::default(),
             layouts: HashMap::new(),
             root_id: NodeId(0),
         };
         let root_id = build_layout_tree(&page_layout.id_gen, &mut page_layout.layouts, node);
         page_layout.root_id = root_id;
         page_layout.layout_tree(root_id, viewport, metrics);
+        page_layout.index_layouts();
         page_layout
     }
 
@@ -81,6 +85,15 @@ impl PageLayout {
         } else {
             self.layout_inline(node_id, metrics);
         }
+    }
+
+    fn index_layouts(&mut self) {
+        let areas: Vec<PageArea> = self
+            .layouts
+            .iter()
+            .map(|(id, layout)| PageArea::new(*id, layout.dimensions.margin_box()))
+            .collect();
+        self.rtree = RTree::bulk_load(areas);
     }
 
     fn layout_inline(&mut self, node_id: NodeId, metrics: &dyn FontMetrics) {
@@ -347,8 +360,9 @@ enum LengthOrAuto {
 
 pub use node::NodeId;
 
-use node::NodeIdGen;
 use LengthOrAuto::{Auto, Length};
+use node::NodeIdGen;
+use rstar::RTree;
 
 impl LengthOrAuto {
     fn to_px(self) -> f32 {
