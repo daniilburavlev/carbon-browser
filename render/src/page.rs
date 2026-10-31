@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
+use crate::command::{build_display_commands, build_display_list, build_viewport_list};
+use common::point::Point;
 use parser::layout::{NodeId, PageLayout};
 use valo::{DisplayList, FontCollection};
-
-use crate::command::{build_display_commands, build_display_list, build_viewport_list};
 
 pub(crate) const STEP: f32 = 100.0;
 pub(crate) const LINE: f32 = 40.0;
@@ -103,6 +103,10 @@ impl Page {
 
     pub(crate) fn max_scroll_y(&self) -> f32 {
         (self.content_height - self.viewport_height).max(0.0)
+    }
+
+    pub(crate) fn click(&self, point: Point) {
+        self.layout.find_by_position(point);
     }
 
     fn set_offset(&mut self, x: f32, y: f32) -> bool {

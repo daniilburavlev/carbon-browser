@@ -1,6 +1,13 @@
 use std::sync::Arc;
 
+use crate::{
+    event::RenderEvent,
+    page::{LINE, Page},
+    state::State,
+};
+use common::point::Point;
 use valo::Color;
+use winit::dpi::PhysicalPosition;
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, KeyEvent, MouseScrollDelta, WindowEvent},
@@ -9,15 +16,24 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use crate::{
-    event::RenderEvent,
-    page::{LINE, Page},
-    state::State,
-};
-
 #[derive(Default)]
 pub(crate) struct App {
     state: Option<State>,
+}
+
+impl App {
+    fn handle_cursor_moved(&mut self, position: PhysicalPosition<f64>) {
+        if let Some(state) = self.state.as_mut() {
+            state.set_cursor(Point::new(position.x as f32, position.y as f32));
+        }
+    }
+
+    fn handle_click(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            tracing::info!("clicked, {:?}", state.cursor);
+            state.click();
+        }
+    }
 }
 
 impl ApplicationHandler<RenderEvent> for App {
@@ -79,6 +95,12 @@ impl ApplicationHandler<RenderEvent> for App {
                 ..
             } => {
                 scrolled(state, |page| scroll_with_key(page, &event));
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.handle_cursor_moved(position);
+            }
+            WindowEvent::MouseInput { .. } => {
+                self.handle_click();
             }
             _ => {}
         }

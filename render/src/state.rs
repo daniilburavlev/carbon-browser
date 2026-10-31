@@ -3,7 +3,7 @@ use std::sync::Arc;
 use parser::layout::PageLayout;
 use valo::{Context, FontCollection, Surface};
 use winit::window::Window;
-
+use common::point::Point;
 use crate::{page::Page, text::fonts};
 
 pub(crate) struct State {
@@ -13,6 +13,7 @@ pub(crate) struct State {
     pub(crate) page: Option<Page>,
     pub(crate) fonts: FontCollection,
     pub(crate) scale_factor: f32,
+    pub(crate) cursor: Point,
 }
 
 impl State {
@@ -49,6 +50,7 @@ impl State {
             page: None,
             fonts,
             scale_factor,
+            cursor: Point::default(),
         }
     }
 
@@ -65,5 +67,15 @@ impl State {
         let mut page = Page::new(layout, viewport);
         page.rebuild(&mut self.fonts, self.scale_factor);
         self.page = Some(page);
+    }
+
+    pub(crate) fn set_cursor(&mut self, point: Point) {
+        self.cursor = point;
+    }
+
+    pub(crate) fn click(&mut self) {
+        if let Some(page) = self.page.as_ref() {
+            page.click(self.cursor);
+        }
     }
 }

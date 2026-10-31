@@ -12,7 +12,7 @@ categories.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-env_logger.workspace = true
+common.workspace = true
 parser.workspace = true
 pollster.workspace = true
 tracing.workspace = true

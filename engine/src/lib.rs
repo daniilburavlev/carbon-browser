@@ -18,6 +18,7 @@ pub fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
     if let Some(_) = cli.url {
     } else if let Some(html) = cli.html {
+        tracing::info!("render file: {}", html.to_str().unwrap());
         let html = fs::read_to_string(&html)?;
         let css = if let Some(css) = cli.css {
             fs::read_to_string(css)?

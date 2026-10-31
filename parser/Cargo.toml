@@ -11,4 +11,6 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+common.workspace = true
 rstar.workspace = true
+tracing.workspace = true

@@ -30,7 +30,7 @@ impl PageLayout {
             layouts: HashMap::new(),
             root_id: NodeId(0),
         };
-        let root_id = build_layout_tree(&page_layout.id_gen, &mut page_layout.layouts, node);
+        let root_id = build_layout_tree(1, &page_layout.id_gen, &mut page_layout.layouts, node);
         page_layout.root_id = root_id;
         page_layout.layout_tree(root_id, viewport, metrics);
         page_layout.index_layouts();
@@ -62,6 +62,17 @@ impl PageLayout {
         out
     }
 
+    pub fn find_by_position(&self, point: Point) -> Option<&LayoutBox> {
+        let point = AABB::from_point([point.x, point.y]);
+        let layout = self
+            .rtree
+            .locate_in_envelope_intersecting(point)
+            .max_by_key(|a| a.level)
+            .and_then(|a| self.layouts.get(&a.node_id));
+        tracing::info!("found layout: {:?}", layout);
+        layout
+    }
+
     /// Lays out the subtree rooted at `node_id`: first computes the box's own
     /// dimensions, then dispatches to block or inline layout for its children.
     fn layout_tree(
@@ -91,7 +102,7 @@ impl PageLayout {
         let areas: Vec<PageArea> = self
             .layouts
             .iter()
-            .map(|(id, layout)| PageArea::new(*id, layout.dimensions.margin_box()))
+            .map(|(id, layout)| PageArea::new(*id, layout.level, layout.dimensions.margin_box()))
             .collect();
         self.rtree = RTree::bulk_load(areas);
     }
@@ -146,6 +157,7 @@ impl PageLayout {
 
 #[derive(Clone, Debug)]
 pub struct LayoutBox {
+    pub level: i32,
     pub dimensions: Dimensions,
     pub box_type: BoxType,
     pub children: Vec<NodeId>,
@@ -163,8 +175,9 @@ impl LayoutBox {
         }
     }
 
-    fn new(box_type: BoxType) -> Self {
+    fn new(level: i32, box_type: BoxType) -> Self {
         Self {
+            level,
             box_type,
             dimensions: Dimensions::default(),
             children: vec![],
@@ -187,7 +200,7 @@ impl LayoutBox {
         };
         if need_new {
             let id = id_gen.next();
-            layouts.insert(id, LayoutBox::new(BoxType::Anonymous));
+            layouts.insert(id, LayoutBox::new(self.level + 1, BoxType::Anonymous));
             self.children.push(id);
         }
         let id = self.children.last().unwrap();
@@ -361,8 +374,9 @@ enum LengthOrAuto {
 pub use node::NodeId;
 
 use LengthOrAuto::{Auto, Length};
+use common::point::Point;
 use node::NodeIdGen;
-use rstar::RTree;
+use rstar::{AABB, RTree};
 
 impl LengthOrAuto {
     fn to_px(self) -> f32 {
@@ -609,26 +623,30 @@ pub enum BoxType {
 }
 
 fn build_layout_tree(
+    level: i32,
     id_gen: &NodeIdGen,
     layouts: &mut HashMap<NodeId, LayoutBox>,
     mut style_node: StyledNode,
 ) -> NodeId {
     let id = id_gen.next();
     let children = std::mem::take(&mut style_node.children);
-    let mut root = LayoutBox::new(match effective_display(&style_node) {
-        Display::Inline => BoxType::Inline(style_node),
-        _ => BoxType::Block(style_node),
-    });
+    let mut root = LayoutBox::new(
+        level,
+        match effective_display(&style_node) {
+            Display::Inline => BoxType::Inline(style_node),
+            _ => BoxType::Block(style_node),
+        },
+    );
     for child in children {
         match effective_display(&child) {
             Display::None => {}
             Display::Inline => {
-                let child = build_layout_tree(id_gen, layouts, child);
+                let child = build_layout_tree(level + 1, id_gen, layouts, child);
                 root.inline_container(id_gen, layouts).children.push(child);
             }
             _ => root
                 .children
-                .push(build_layout_tree(id_gen, layouts, child)),
+                .push(build_layout_tree(level + 1, id_gen, layouts, child)),
         }
     }
     layouts.insert(id, root);
