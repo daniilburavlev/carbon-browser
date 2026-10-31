@@ -4,7 +4,7 @@ use clap::Parser;
 use parser::{
     css::Stylesheet,
     html::Html,
-    layout::{Dimensions, LayoutBox, Rectangle},
+    layout::{PageLayout, dimensions::Dimensions, rectangle::Rectangle},
     style::StyledNode,
 };
 use render::{event::RenderEvent, render_loop::RenderLoop, text::FontMetricsProvider};
@@ -45,7 +45,7 @@ fn run_engine_with_html_css(html: &str, css: &str) -> anyhow::Result<()> {
         ..Default::default()
     };
     let metrics = FontMetricsProvider::new();
-    let layout = LayoutBox::tree(styled, viewport, &metrics);
+    let layout = PageLayout::new(styled, viewport, &metrics);
 
     let render_loop = RenderLoop::new();
     let (mut tx, _) = render_loop.split();

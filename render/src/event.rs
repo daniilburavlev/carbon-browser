@@ -1,5 +1,5 @@
-use parser::layout::LayoutBox;
+use parser::layout::PageLayout;
 
 pub enum RenderEvent {
-    Render(LayoutBox),
+    Render(PageLayout),
 }

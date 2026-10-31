@@ -1,56 +1,146 @@
 use crate::{
     css::{Color, Value},
     html::Node,
+    layout::{dimensions::Dimensions, surface::PageArea},
     style::{Display, StyledNode},
     text::{FontFace, FontMetrics, InlineFragment},
 };
+use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Rectangle {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
+pub mod dimensions;
+pub mod edge_sizes;
+pub mod node;
+pub mod rectangle;
+pub mod surface;
+
+#[derive(Clone, Debug)]
+pub struct PageLayout {
+    id_gen: NodeIdGen,
+    rtree: RTree<PageArea>,
+    layouts: HashMap<NodeId, LayoutBox>,
+    root_id: NodeId,
 }
 
-impl Rectangle {
-    pub fn expanded_by(self, edge: EdgeSizes) -> Self {
-        Self {
-            x: self.x - edge.left,
-            y: self.y - edge.top,
-            width: self.width + edge.left + edge.right,
-            height: self.height + edge.top + edge.bottom,
+impl PageLayout {
+    pub fn new(node: StyledNode, mut viewport: Dimensions, metrics: &dyn FontMetrics) -> Self {
+        viewport.content.height = 0.0;
+        let mut page_layout = Self {
+            id_gen: NodeIdGen::default(),
+            rtree: RTree::default(),
+            layouts: HashMap::new(),
+            root_id: NodeId(0),
+        };
+        let root_id = build_layout_tree(&page_layout.id_gen, &mut page_layout.layouts, node);
+        page_layout.root_id = root_id;
+        page_layout.layout_tree(root_id, viewport, metrics);
+        page_layout.index_layouts();
+        page_layout
+    }
+
+    /// Id of the root box.
+    pub fn root(&self) -> NodeId {
+        self.root_id
+    }
+
+    /// Look up a box by its node id. O(1).
+    pub fn get(&self, id: NodeId) -> Option<&LayoutBox> {
+        self.layouts.get(&id)
+    }
+
+    /// Child ids of the box belonging to `id`, in layout order.
+    pub fn children(&self, id: NodeId) -> &[NodeId] {
+        self.layouts
+            .get(&id)
+            .map(|layout| layout.children.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Debug dump of the whole box tree, indented by depth.
+    pub fn tree_to_string(&self) -> String {
+        let mut out = String::new();
+        print_box(&self.layouts, self.root_id, 0, &mut out);
+        out
+    }
+
+    /// Lays out the subtree rooted at `node_id`: first computes the box's own
+    /// dimensions, then dispatches to block or inline layout for its children.
+    fn layout_tree(
+        &mut self,
+        node_id: NodeId,
+        containing_block: Dimensions,
+        metrics: &dyn FontMetrics,
+    ) {
+        let is_block = if let Some(layout) = self.layouts.get_mut(&node_id) {
+            layout.calculate_block_width(containing_block);
+            layout.calculate_block_position(containing_block);
+            matches!(layout.box_type, BoxType::Block(_))
+        } else {
+            return;
+        };
+        if is_block {
+            self.layout_block_children(node_id, metrics);
+            if let Some(layout) = self.layouts.get_mut(&node_id) {
+                layout.calculate_block_height();
+            }
+        } else {
+            self.layout_inline(node_id, metrics);
         }
     }
-}
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct EdgeSizes {
-    pub left: f32,
-    pub right: f32,
-    pub top: f32,
-    pub bottom: f32,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Dimensions {
-    pub content: Rectangle,
-    pub padding: EdgeSizes,
-    pub border: EdgeSizes,
-    pub margin: EdgeSizes,
-}
-
-impl Dimensions {
-    pub fn padding_box(self) -> Rectangle {
-        self.content.expanded_by(self.padding)
+    fn index_layouts(&mut self) {
+        let areas: Vec<PageArea> = self
+            .layouts
+            .iter()
+            .map(|(id, layout)| PageArea::new(*id, layout.dimensions.margin_box()))
+            .collect();
+        self.rtree = RTree::bulk_load(areas);
     }
 
-    pub fn border_box(self) -> Rectangle {
-        self.padding_box().expanded_by(self.border)
+    fn layout_inline(&mut self, node_id: NodeId, metrics: &dyn FontMetrics) {
+        let (origin, children) = if let Some(layout) = self.layouts.get(&node_id) {
+            (layout.dimensions.content, layout.children.clone())
+        } else {
+            return;
+        };
+        let mut flow = InlineFlow::new(origin.x, origin.y, origin.width, metrics, &self.layouts);
+        for id in &children {
+            if let Some(child) = self.layouts.get(id) {
+                flow.add_box(child);
+            }
+        }
+        flow.finish();
+        let fragments = flow.fragments;
+        let height = flow.height;
+        if let Some(layout) = self.layouts.get_mut(&node_id) {
+            layout.fragments = fragments;
+            layout.dimensions.content.height = height;
+        }
     }
 
-    pub fn margin_box(self) -> Rectangle {
-        self.border_box().expanded_by(self.margin)
+    fn layout_block_children(&mut self, node_id: NodeId, metrics: &dyn FontMetrics) {
+        let self_dims = match self.layouts.get(&node_id) {
+            Some(layout) => layout.dimensions,
+            None => return,
+        };
+        let children = self
+            .layouts
+            .get(&node_id)
+            .map(|layout| layout.children.clone())
+            .unwrap_or_default();
+        let mut content_height: f32 = 0.0;
+        for child in children {
+            self.layout_tree(
+                child,
+                self_dims_with_height(self_dims, content_height),
+                metrics,
+            );
+            if let Some(child_layout) = self.layouts.get(&child) {
+                content_height += child_layout.dimensions.margin_box().height;
+            }
+        }
+        if let Some(layout) = self.layouts.get_mut(&node_id) {
+            layout.dimensions.content.height = content_height;
+        }
     }
 }
 
@@ -58,7 +148,7 @@ impl Dimensions {
 pub struct LayoutBox {
     pub dimensions: Dimensions,
     pub box_type: BoxType,
-    pub children: Vec<LayoutBox>,
+    pub children: Vec<NodeId>,
     /// Positioned text produced whtn this box runs on inline formatting
     /// context. only anonymous/inline boxes fill this in' the renderer reads
     /// it to draw glyphs.
@@ -66,11 +156,11 @@ pub struct LayoutBox {
 }
 
 impl LayoutBox {
-    pub fn tree(node: StyledNode, mut viewport: Dimensions, metrics: &dyn FontMetrics) -> Self {
-        viewport.content.height = 0.0;
-        let mut root = build_layout_tree(node);
-        root.layout(viewport, metrics);
-        root
+    pub fn styled_node(&self) -> Option<&StyledNode> {
+        match &self.box_type {
+            BoxType::Block(node) | BoxType::Inline(node) => Some(node),
+            BoxType::Anonymous => None,
+        }
     }
 
     fn new(box_type: BoxType) -> Self {
@@ -82,56 +172,26 @@ impl LayoutBox {
         }
     }
 
-    pub fn styled_node(&self) -> Option<&StyledNode> {
-        match &self.box_type {
-            BoxType::Block(node) | BoxType::Inline(node) => Some(node),
-            BoxType::Anonymous => None,
-        }
-    }
-
-    fn inline_container(&mut self) -> &mut LayoutBox {
-        let need_new = !matches!(
-            self.children.last().map(|c| &c.box_type),
-            Some(BoxType::Anonymous) | Some(BoxType::Inline(_))
-        );
+    fn inline_container<'a>(
+        &mut self,
+        id_gen: &NodeIdGen,
+        layouts: &'a mut HashMap<NodeId, LayoutBox>,
+    ) -> &'a mut LayoutBox {
+        let need_new = if let Some(last) = self.children.last()
+            && let Some(last) = layouts.get(last)
+            && matches!(last.box_type, BoxType::Anonymous | BoxType::Inline(_))
+        {
+            false
+        } else {
+            true
+        };
         if need_new {
-            self.children.push(LayoutBox::new(BoxType::Anonymous));
+            let id = id_gen.next();
+            layouts.insert(id, LayoutBox::new(BoxType::Anonymous));
+            self.children.push(id);
         }
-        self.children.last_mut().unwrap()
-    }
-
-    pub fn layout(&mut self, containing_block: Dimensions, metrics: &dyn FontMetrics) {
-        match self.box_type {
-            BoxType::Block(_) => self.layout_block(containing_block, metrics),
-            // An anounymous box holds a run of inline content: it runs an inline
-            // formatting context, flowing text into lines. A bare inline box
-            // reaching layout() (an inline directly under the roor) is treated
-            // the same way
-            BoxType::Anonymous | BoxType::Inline(_) => {
-                self.layout_inline(containing_block, metrics)
-            }
-        }
-    }
-
-    fn layout_block(&mut self, containing_block: Dimensions, metrics: &dyn FontMetrics) {
-        self.calculate_block_width(containing_block);
-        self.calculate_block_position(containing_block);
-        self.layout_block_children(metrics);
-        self.calculate_block_height();
-    }
-
-    fn layout_inline(&mut self, containing_block: Dimensions, metrics: &dyn FontMetrics) {
-        self.calculate_block_width(containing_block);
-        self.calculate_block_position(containing_block);
-
-        let origin = self.dimensions.content;
-        let mut flow = InlineFlow::new(origin.x, origin.y, origin.width, metrics);
-        for child in &self.children {
-            flow.add_box(child);
-        }
-        flow.finish();
-        self.fragments = flow.fragments;
-        self.dimensions.content.height = flow.height;
+        let id = self.children.last().unwrap();
+        layouts.get_mut(id).unwrap()
     }
 
     fn calculate_block_width(&mut self, containing_block: Dimensions) {
@@ -264,16 +324,6 @@ impl LayoutBox {
         d.content.y = content_y;
     }
 
-    fn layout_block_children(&mut self, metrics: &dyn FontMetrics) {
-        let mut content_height: f32 = 0.0;
-        let self_dims = self.dimensions;
-        for child in &mut self.children {
-            child.layout(self_dims_with_height(self_dims, content_height), metrics);
-            content_height += child.dimensions.margin_box().height;
-        }
-        self.dimensions.content.height = content_height;
-    }
-
     fn calculate_block_height(&mut self) {
         if let Some(h) = self.style().and_then(|s| length_px(s, "height")) {
             self.dimensions.content.height = h;
@@ -308,7 +358,11 @@ enum LengthOrAuto {
     Auto,
 }
 
+pub use node::NodeId;
+
 use LengthOrAuto::{Auto, Length};
+use node::NodeIdGen;
+use rstar::RTree;
 
 impl LengthOrAuto {
     fn to_px(self) -> f32 {
@@ -396,8 +450,9 @@ struct PendingFragment {
     line_height: f32,
 }
 
-/// Flows inline content into wrapped lines, accumlating [`InlineFragment`]s.
+/// Flows inline content into wrapped lines, accumulation [`InlineFragment`]s.
 struct InlineFlow<'m> {
+    layouts: &'m HashMap<NodeId, LayoutBox>,
     metrics: &'m dyn FontMetrics,
     line_start_x: f32,
     origin_y: f32,
@@ -412,8 +467,15 @@ struct InlineFlow<'m> {
 }
 
 impl<'m> InlineFlow<'m> {
-    fn new(x: f32, y: f32, avail: f32, metrics: &'m dyn FontMetrics) -> Self {
+    fn new(
+        x: f32,
+        y: f32,
+        avail: f32,
+        metrics: &'m dyn FontMetrics,
+        layouts: &'m HashMap<NodeId, LayoutBox>,
+    ) -> Self {
         Self {
+            layouts,
             metrics,
             line_start_x: x,
             origin_y: y,
@@ -439,7 +501,9 @@ impl<'m> InlineFlow<'m> {
             }
         }
         for child in &b.children {
-            self.add_box(child);
+            if let Some(child) = self.layouts.get(child) {
+                self.add_box(child);
+            }
         }
     }
 
@@ -544,24 +608,31 @@ pub enum BoxType {
     Anonymous,
 }
 
-fn build_layout_tree(mut style_node: StyledNode) -> LayoutBox {
+fn build_layout_tree(
+    id_gen: &NodeIdGen,
+    layouts: &mut HashMap<NodeId, LayoutBox>,
+    mut style_node: StyledNode,
+) -> NodeId {
+    let id = id_gen.next();
     let children = std::mem::take(&mut style_node.children);
     let mut root = LayoutBox::new(match effective_display(&style_node) {
         Display::Inline => BoxType::Inline(style_node),
         _ => BoxType::Block(style_node),
     });
-
     for child in children {
         match effective_display(&child) {
             Display::None => {}
-            Display::Inline => root
-                .inline_container()
+            Display::Inline => {
+                let child = build_layout_tree(id_gen, layouts, child);
+                root.inline_container(id_gen, layouts).children.push(child);
+            }
+            _ => root
                 .children
-                .push(build_layout_tree(child)),
-            _ => root.children.push(build_layout_tree(child)),
+                .push(build_layout_tree(id_gen, layouts, child)),
         }
     }
-    root
+    layouts.insert(id, root);
+    id
 }
 
 fn effective_display(node: &StyledNode) -> Display {
@@ -579,13 +650,10 @@ fn is_block_level(node: &StyledNode) -> bool {
     }
 }
 
-pub fn box_tree_to_string(root: &LayoutBox) -> String {
-    let mut out = String::new();
-    print_box(root, 0, &mut out);
-    out
-}
-
-fn print_box(b: &LayoutBox, depth: usize, out: &mut String) {
+fn print_box(layouts: &HashMap<NodeId, LayoutBox>, id: NodeId, depth: usize, out: &mut String) {
+    let Some(b) = layouts.get(&id) else {
+        return;
+    };
     let indent = "  ".repeat(depth);
     let label = match &b.box_type {
         BoxType::Block(n) => format!("block <{}>", n.node.tag_name().unwrap_or("?")),
@@ -598,13 +666,13 @@ fn print_box(b: &LayoutBox, depth: usize, out: &mut String) {
         c.x, c.y, c.width, c.height
     ));
     for child in &b.children {
-        print_box(child, depth + 1, out);
+        print_box(layouts, *child, depth + 1, out);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{css::Stylesheet, html::Html, text::LineMetrics};
+    use crate::{css::Stylesheet, html::Html, layout::rectangle::Rectangle, text::LineMetrics};
 
     use super::*;
 
@@ -626,7 +694,7 @@ mod tests {
         }
     }
 
-    fn layout_box(styled: StyledNode, width: f32) -> LayoutBox {
+    fn layout_box(styled: StyledNode, width: f32) -> PageLayout {
         let viewport = Dimensions {
             content: Rectangle {
                 x: 0.0,
@@ -636,21 +704,26 @@ mod tests {
             },
             ..Default::default()
         };
-        LayoutBox::tree(styled, viewport, &TestFonts)
+        PageLayout::new(styled, viewport, &TestFonts)
     }
 
     fn layout(html: &str, css: &str, width: f32) -> String {
         let dom = Html::parse(html);
         let sheet = Stylesheet::parse(css);
         let styled = StyledNode::style_tree(dom, sheet);
-        box_tree_to_string(&layout_box(styled, width))
+        layout_box(styled, width).tree_to_string()
     }
 
-    fn all_fragments(b: &LayoutBox, out: &mut Vec<InlineFragment>) {
-        out.extend(b.fragments.iter().cloned());
-        for c in &b.children {
-            all_fragments(c, out);
+    fn all_fragments(page: &PageLayout, out: &mut Vec<InlineFragment>) {
+        fn walk(page: &PageLayout, id: NodeId, out: &mut Vec<InlineFragment>) {
+            if let Some(b) = page.get(id) {
+                out.extend(b.fragments.iter().cloned());
+                for c in &b.children {
+                    walk(page, *c, out);
+                }
+            }
         }
+        walk(page, page.root(), out);
     }
 
     #[test]

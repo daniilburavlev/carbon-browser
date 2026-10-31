@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use parser::layout::LayoutBox;
+use parser::layout::PageLayout;
 use valo::{Context, FontCollection, Surface};
 use winit::window::Window;
 
@@ -10,7 +10,6 @@ pub(crate) struct State {
     pub(crate) window: Arc<Window>,
     pub(crate) surface: Surface,
     pub(crate) ctx: Context,
-    pub(crate) layout_box: Option<LayoutBox>,
     pub(crate) page: Option<Page>,
     pub(crate) fonts: FontCollection,
     pub(crate) scale_factor: f32,
@@ -47,7 +46,6 @@ impl State {
             window: window.clone(),
             surface,
             ctx: Context::new(device, queue),
-            layout_box: None,
             page: None,
             fonts,
             scale_factor,
@@ -62,9 +60,9 @@ impl State {
         )
     }
 
-    pub(crate) fn set_page(&mut self, layout_box: LayoutBox) {
+    pub(crate) fn set_page(&mut self, layout: PageLayout) {
         let viewport = self.viewport();
-        let mut page = Page::new(layout_box, viewport);
+        let mut page = Page::new(layout, viewport);
         page.rebuild(&mut self.fonts, self.scale_factor);
         self.page = Some(page);
     }

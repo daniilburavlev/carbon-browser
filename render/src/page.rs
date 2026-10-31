@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use parser::layout::LayoutBox;
+use parser::layout::{NodeId, PageLayout};
 use valo::{DisplayList, FontCollection};
 
 use crate::command::{build_display_commands, build_display_list, build_viewport_list};
@@ -11,7 +11,7 @@ pub(crate) const LINE: f32 = 40.0;
 const TOLERANCE: f32 = 0.001;
 
 pub(crate) struct Page {
-    layout_box: LayoutBox,
+    layout: PageLayout,
     content_width: f32,
     content_height: f32,
     x_offset: f32,
@@ -24,10 +24,11 @@ pub(crate) struct Page {
 }
 
 impl Page {
-    pub(crate) fn new(layout_box: LayoutBox, viewport: (f32, f32)) -> Self {
-        let (content_width, content_height) = content_extent(&layout_box);
+    pub(crate) fn new(layout: PageLayout, viewport: (f32, f32)) -> Self {
+        let root = layout.root();
+        let (content_width, content_height) = content_extent(&layout, root);
         Self {
-            layout_box,
+            layout,
             content_width,
             content_height,
             x_offset: 0.0,
@@ -48,7 +49,7 @@ impl Page {
     }
 
     pub(crate) fn rebuild(&mut self, fonts: &mut FontCollection, scale_factor: f32) {
-        let commands = build_display_commands(&self.layout_box);
+        let commands = build_display_commands(&self.layout);
         self.content = Some(Arc::new(build_display_list(&commands, fonts, scale_factor)));
         self.scale_factor = scale_factor;
         let (x, y) = (self.x_offset, self.y_offset);
@@ -97,7 +98,7 @@ impl Page {
     }
 
     pub(crate) fn max_scroll_x(&self) -> f32 {
-        (self.content_width - self.content_width).max(0.0)
+        (self.content_width - self.viewport_width).max(0.0)
     }
 
     pub(crate) fn max_scroll_y(&self) -> f32 {
@@ -119,14 +120,17 @@ impl Page {
     }
 }
 
-fn content_extent(layout_box: &LayoutBox) -> (f32, f32) {
+fn content_extent(page: &PageLayout, id: NodeId) -> (f32, f32) {
+    let Some(layout_box) = page.get(id) else {
+        return (0.0, 0.0);
+    };
     let border_box = layout_box.dimensions.border_box();
     let mut extent = (
         border_box.x + border_box.width,
         border_box.y + border_box.height,
     );
-    for child in &layout_box.children {
-        let child = content_extent(child);
+    for child in page.children(id) {
+        let child = content_extent(page, *child);
         extent = (extent.0.max(child.0), extent.1.max(child.1));
     }
     (extent.0.max(0.0), extent.1.max(0.0))
