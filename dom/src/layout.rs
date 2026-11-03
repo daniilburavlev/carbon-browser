@@ -514,17 +514,26 @@ impl<'m> InlineFlow<'m> {
                 return;
             }
         }
+        // Horizontal margins of inline elements take part in the line box
+        let style = b.styled_node();
+        let zero = Length(0.0);
+        self.cursor_x += lookup_len(style, &["margin-left", "margin"], &zero).to_px();
         for child in &b.children {
             if let Some(child) = self.layouts.get(child) {
                 self.add_box(child);
             }
         }
+        self.cursor_x += lookup_len(style, &["margin-right", "margin"], &zero).to_px();
     }
 
     fn add_text(&mut self, text: &str, style: InlineStyle) {
-        let leading_ws = text.starts_with(char::is_whitespace);
-        let trailing_ws = text.ends_with(char::is_whitespace);
-        let words: Vec<&str> = text.split_whitespace().collect();
+        // 'white-spze: normal': every run of whitespace collapses into a
+        // single space that is honored between words. Only ASCII whitespace
+        // collapsed; '&nbsp;' (U+00A0) stays glued to its neighbours, which
+        // keeps runs like "47&nbsp;comments" from breaking apart.
+        let leading_ws = text.starts_with(|c: char| c.is_ascii_whitespace());
+        let trailing_ws = text.ends_with(|c: char| c.is_ascii_whitespace());
+        let words: Vec<&str> = text.split_ascii_whitespace().collect();
 
         if words.is_empty() {
             self.pending_space |= leading_ws || trailing_ws;
@@ -547,13 +556,15 @@ impl<'m> InlineFlow<'m> {
 
     fn place_word(&mut self, word: &str, style: InlineStyle) {
         let word_w = self.metrics.measure(word, style.size, style.face);
-        let space_w = if self.pending_space {
+        // A collapsible space at the start of a line is removed, so the
+        // pending space is only honored when the line already has content.
+        let at_line_start = self.current_line.is_empty();
+        let space_w = if self.pending_space && !at_line_start {
             self.metrics.measure(" ", style.size, style.face)
         } else {
             0.0
         };
 
-        let at_line_start = self.cursor_x <= self.line_start_x + 0.01;
         let overflows = self.cursor_x + space_w + word_w > self.line_start_x + self.avail;
         if overflows && !at_line_start {
             self.break_line();
@@ -854,6 +865,90 @@ mod tests {
             frags
                 .iter()
                 .any(|f| f.text == "slanted" && f.face == FontFace::Italic)
+        );
+    }
+
+    #[test]
+    fn whitespace_between_inline_elements_collapsed_to_one_space() {
+        let dom = Html::parse(
+            "<p><span>106 points</span> by <a href='u'>user</a> | <a href='h'>hide</a></p>",
+        );
+        let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
+        let styled = StyledNode::style_tree(dom, sheet);
+        let lb = page_layout(styled, 400.0);
+        let mut frags = vec![];
+        all_fragments(&lb, &mut frags);
+
+        let texts: Vec<&str> = frags.iter().map(|f| f.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec!["106", "points", "by", "user", "|", "hide"],
+            "inline siblings must stay separated by collapsed spaces"
+        );
+        for pair in frags.windows(2) {
+            let gap = pair[1].x - (pair[0].x + pair[0].width);
+            let space_w = 0.5 * pair[0].font_size;
+            assert!(
+                (gap - space_w).abs() < 0.01,
+                "expected a single space between {:?} and {:?}, got gap {gap}",
+                pair[0].text,
+                pair[1].text
+            );
+        }
+    }
+
+    #[test]
+    fn leading_whitespace_is_dropped_at_line_start() {
+        let dom = Html::parse("<p>  lots  of space</p>");
+        let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
+        let styled = StyledNode::style_tree(dom, sheet);
+        let lb = page_layout(styled, 400.0);
+        let mut frags = vec![];
+        all_fragments(&lb, &mut frags);
+
+        assert_eq!(frags[0].text, "lots");
+        assert_eq!(
+            frags[0].x, 0.0,
+            "leading whitespace must not indent the first line"
+        );
+        let gap = frags[1].x - (frags[0].x + frags[0].width);
+        assert!(
+            (gap - 0.5 * frags[0].font_size).abs() < 0.01,
+            "inner whitespace still collapses to one space, got gap {gap}"
+        );
+    }
+
+    #[test]
+    fn nbsp_keeps_words_glued_together() {
+        let dom = Html::parse("<p>47&nbsp;comments</p>");
+        let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
+        let styled = StyledNode::style_tree(dom, sheet);
+        let lb = page_layout(styled, 400.0);
+        let mut frags = vec![];
+        all_fragments(&lb, &mut frags);
+
+        assert_eq!(
+            frags.len(),
+            1,
+            "&nbsp; must not act as a word separator or collapse away"
+        );
+        assert_eq!(frags[0].text, "47\u{a0}comments");
+    }
+
+    #[test]
+    fn inline_horizontal_margins_take_part_in_the_line() {
+        let dom = Html::parse("<p><b class='name'>News</b><a href='x'>new</a></p>");
+        let sheet = Stylesheet::parse("html, body, p { margin: 0; } .name { margin-right: 5px; }");
+        let styled = StyledNode::style_tree(dom, sheet);
+        let lb = page_layout(styled, 400.0);
+        let mut frags = vec![];
+        all_fragments(&lb, &mut frags);
+
+        assert_eq!(frags.len(), 2);
+        let gap = frags[1].x - (frags[0].x + frags[0].width);
+        assert!(
+            (gap - 5.0).abs() < 0.01,
+            "margin-right: 5px should open the gap, got {gap}"
         );
     }
 

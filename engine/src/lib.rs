@@ -1,7 +1,7 @@
 use std::fs;
 
 use clap::Parser;
-use parser::{
+use dom::{
     css::Stylesheet,
     html::Html,
     layout::{PageLayout, dimensions::Dimensions, rectangle::Rectangle},

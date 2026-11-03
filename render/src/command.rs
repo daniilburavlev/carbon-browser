@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use parser::{
+use dom::{
     css::{Color, Value},
     layout::{LayoutBox, NodeId, PageLayout, rectangle::Rectangle},
     style::StyledNode,
@@ -219,7 +219,7 @@ fn scale(source: f32, scale_factor: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use parser::{
+    use dom::{
         css::Stylesheet,
         html::Html,
         layout::{dimensions::Dimensions, rectangle::Rectangle},

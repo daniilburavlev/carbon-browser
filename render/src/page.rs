@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::command::{build_display_commands, build_display_list, build_viewport_list};
 use common::point::Point;
-use parser::layout::{NodeId, PageLayout};
+use dom::layout::{NodeId, PageLayout};
 use valo::{DisplayList, FontCollection};
 
 pub(crate) const STEP: f32 = 100.0;

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use parser::layout::PageLayout;
+use crate::{page::Page, text::fonts};
+use common::point::Point;
+use dom::layout::PageLayout;
 use valo::{Context, FontCollection, Surface};
 use winit::window::Window;
-use common::point::Point;
-use crate::{page::Page, text::fonts};
 
 pub(crate) struct State {
     pub(crate) window: Arc<Window>,

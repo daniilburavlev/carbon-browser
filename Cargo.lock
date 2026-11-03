@@ -693,6 +693,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dom"
+version = "0.0.1"
+dependencies = [
+ "common",
+ "rstar",
+ "tracing",
+]
+
+[[package]]
 name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -723,8 +732,8 @@ dependencies = [
  "anyhow",
  "clap",
  "common",
+ "dom",
  "network",
- "parser",
  "render",
  "tokio",
  "tracing",
@@ -1021,9 +1030,9 @@ dependencies = [
 
 [[package]]
 name = "heapless"
-version = "0.8.0"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
+checksum = "25ba4bd83f9415b58b4ed8dc5714c76e626a105be4646c02630ad730ad3b5aa4"
 dependencies = [
  "hash32",
  "stable_deref_trait",
@@ -1780,15 +1789,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "parser"
-version = "0.0.1"
-dependencies = [
- "common",
- "rstar",
- "tracing",
-]
-
-[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2110,7 +2110,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "common",
- "parser",
+ "dom",
  "pollster",
  "tracing",
  "valo",
@@ -2140,12 +2140,13 @@ dependencies = [
 
 [[package]]
 name = "rstar"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5912b862fa5ffb462607bfd1e35036c458c537921f508c8235a83d5f3987edfe"
+checksum = "d95c33d01e9acee7be3363f99e9ef88b1a587186e81e03843fbe39d77d9a0c1f"
 dependencies = [
  "heapless",
  "num-traits",
+ "ordered-float",
  "smallvec",
 ]
 
@@ -2793,14 +2794,15 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "valo"
-version = "0.13.1"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40ecffc34445fc57c862e7c94037a7fe96ca227a35eb4ff7eed19fc1cc23a2b6"
+checksum = "b8605ef77489b64bb7442912fb83a3ed16005eaaac3c921a7b9ecea1ef446b3b"
 dependencies = [
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
  "valo-dl",
  "valo-geometry",
+ "valo-paragraph",
  "valo-renderer",
  "valo-text",
  "web-sys",
@@ -2809,9 +2811,9 @@ dependencies = [
 
 [[package]]
 name = "valo-dl"
-version = "0.13.1"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4497c2c6c27ead2292f092b13aac9d4e69103bad75d0132bc4dac5309a220453"
+checksum = "e87531ca50f8a01273aecc50a10b1af0c6044fa02a320fabc70e49e5fb8eacf6"
 dependencies = [
  "naga",
  "valo-geometry",
@@ -2821,18 +2823,32 @@ dependencies = [
 
 [[package]]
 name = "valo-geometry"
-version = "0.13.1"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c0f618d2679733cd0cb5939fec415f2bfc99232852b3d6c146c0743a6588e48"
+checksum = "e51eb22e3e7d69abdab919dc6d0e5bf913e19a383de2fb6ac780369dcd2ad5b1"
 dependencies = [
  "glam",
 ]
 
 [[package]]
-name = "valo-renderer"
-version = "0.13.1"
+name = "valo-paragraph"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2c930e80f8bff1427437bf87e1bbdec861337f9abfbb37ae802eaa7e67cd3c1"
+checksum = "75eb408026188f62779f412b484695556f60d5bb2c0291d34b33c37b39b89cd4"
+dependencies = [
+ "unicode-bidi",
+ "unicode-linebreak",
+ "unicode-segmentation",
+ "valo-dl",
+ "valo-geometry",
+ "valo-text",
+]
+
+[[package]]
+name = "valo-renderer"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33488fe4ed2b873ebb78491fda38359cffebb981b6cc32732d55795965348852"
 dependencies = [
  "bytemuck",
  "etagere",
@@ -2848,17 +2864,14 @@ dependencies = [
 
 [[package]]
 name = "valo-text"
-version = "0.13.1"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "006472ea4481784eb3336b0568248a1822dc9c33dd788627580eb86acca9e8fa"
+checksum = "178e8021637b91a0241c70618660c3c18820a0cd43caf51f5b8b8a2861fec49d"
 dependencies = [
  "harfrust",
  "skrifa 0.35.0",
  "swash",
  "tiny-skia",
- "unicode-bidi",
- "unicode-linebreak",
- "unicode-segmentation",
  "valo-geometry",
 ]
 

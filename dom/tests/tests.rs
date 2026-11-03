@@ -1,0 +1,79 @@
+use dom::{
+    css::Stylesheet,
+    html::Html,
+    layout::{NodeId, PageLayout, dimensions::Dimensions, rectangle::Rectangle},
+    style::StyledNode,
+    text::{FontMetrics, InlineFragment, LineMetrics},
+};
+
+const HACKERNEWS_PAGE: &str = include_str!("../../example/hackernews.html");
+
+struct TestFonts;
+
+impl FontMetrics for TestFonts {
+    fn measure(&self, text: &str, size: f32, _: dom::text::FontFace) -> f32 {
+        text.chars().count() as f32 * size * 0.5
+    }
+
+    fn line_metrics(&self, size: f32, _: dom::text::FontFace) -> dom::text::LineMetrics {
+        LineMetrics {
+            ascent: size * 0.8,
+            descent: size * 0.2,
+            line_height: size * 1.2,
+        }
+    }
+}
+
+fn hackernews_fragments() -> Vec<InlineFragment> {
+    let dom = Html::parse(HACKERNEWS_PAGE);
+    let sheet = Stylesheet::document_stylesheet(&dom);
+    let styled = StyledNode::style_tree(dom, sheet);
+    let viewport = Dimensions {
+        content: Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 0.0,
+        },
+        ..Default::default()
+    };
+    let page = PageLayout::new(styled, viewport, &TestFonts);
+
+    fn walk(page: &PageLayout, id: NodeId, out: &mut Vec<InlineFragment>) {
+        if let Some(b) = page.get(id) {
+            out.extend(b.fragments.iter().cloned());
+            for child in page.children(id) {
+                walk(page, *child, out);
+            }
+        }
+    }
+
+    let mut frags = vec![];
+    walk(&page, page.root(), &mut frags);
+    frags
+}
+
+#[test]
+fn hackernews_inline_text_keeps_single_spaces() {
+    let frags = hackernews_fragments();
+
+    let points_by = frags
+        .windows(2)
+        .find(|pair| pair[0].text == "points" && pair[1].text == "by");
+    let gap = points_by.map(|pair| pair[1].x - (pair[0].x + pair[0].width));
+    let gap = gap.expect("a 'points by' word pair must exist on the page");
+    assert!(
+        gap > 1.0,
+        "'points' and 'by' must by separated by a collapsed space, got gap {gap}"
+    );
+
+    let news_new = frags
+        .windows(2)
+        .find(|pair| pair[0].text == "News" && pair[1].text == "new");
+    let gap = news_new.map(|pair| pair[1].x - (pair[0].x + pair[0].width));
+    let gap = gap.expect("the 'Hacker News'/'new' pair must exist in the header");
+    assert!(
+        (gap - 5.0).abs() < 0.01,
+        "'Hacker News' and 'new' are separated by the 5px hnname margin, got gap {gap}"
+    );
+}

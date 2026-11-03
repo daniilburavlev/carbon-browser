@@ -1,6 +1,6 @@
 use std::{cell::RefCell, collections::HashMap};
 
-use parser::text::{FontFace, FontMetrics, LineMetrics};
+use dom::text::{FontFace, FontMetrics, LineMetrics};
 use valo::{FontCollection, ParagraphBuilder, TextStyle};
 
 const FAMILY_SANS: &str = "DejaVuSans";

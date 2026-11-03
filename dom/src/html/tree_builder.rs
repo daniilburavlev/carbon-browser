@@ -29,11 +29,14 @@ impl TreeBuilder {
     }
 
     pub(crate) fn text(&mut self, text: String) {
-        let parts: Vec<&str> = text.split_ascii_whitespace().collect();
-        if parts.is_empty() {
+        // Text nodes are kept vebatim: whitespace processing belongs to the
+        // inline layout stage ('white-space: normal'), which collapses every
+        // run of whitespace into a single space. Dropping whitespace here
+        // would glue inline siblings together, e.g. '106 points' + ' by ' +
+        // 'work' would render as '106 pointsbyworik'
+        if text.is_empty() {
             return;
         }
-        let text = parts.join(" ");
         self.append(Node::Text(text));
     }
 

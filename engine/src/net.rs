@@ -1,9 +1,9 @@
 use common::AppResult;
+use dom::html::Node;
 use network::{
     client::{Client, headers::Headers},
     url::TryIntoUrl,
 };
-use parser::html::Node;
 
 pub async fn fetch_text(client: &mut Client, url: impl TryIntoUrl) -> AppResult<String> {
     let mut headers = Headers::default();
@@ -50,7 +50,7 @@ fn collect_stylesheet_href(node: &Node, out: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
-    use parser::html::Html;
+    use dom::html::Html;
 
     use super::*;
 
