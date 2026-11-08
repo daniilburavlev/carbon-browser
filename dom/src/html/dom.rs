@@ -83,6 +83,13 @@ impl Node {
         }
     }
 
+    pub fn get_attribute(&self, attr: &str) -> Option<&str> {
+        match self {
+            Self::Element { data, .. } => data.get_attribute(attr),
+            _ => None,
+        }
+    }
+
     pub fn inner_text(&self) -> String {
         let mut out = String::new();
         self.collect_text(&mut out);

@@ -18,24 +18,39 @@ pub(super) fn layout_table(
     let column_count = structure
         .rows
         .iter()
-        .map(|row| row.cells.len())
+        .map(|row| row.cells.iter().map(|cell| cell.span).sum::<usize>())
         .max()
         .unwrap_or(0);
 
     let mut preferred = vec![0.0f32; column_count];
     let mut minimum = vec![0.0f32; column_count];
+    let mut spanning = vec![];
+
     for row in &structure.rows {
-        for (j, &cell) in row.cells.iter().enumerate() {
-            let chrome = horizontal_chrome(page, cell);
-            let max_content = max_content_width(page, cell, metrics) + chrome;
-            let min_content = min_content_width(page, cell, metrics) + chrome;
-            preferred[j] = preferred[j].max(max_content);
-            minimum[j] = minimum[j].max(min_content);
-            if let Some(hint) = specified_width(page, cell) {
-                preferred[j] = preferred[j].max(hint + chrome);
-                minimum[j] = minimum[j].max(hint + chrome);
+        let mut col = 0usize;
+        for cell in row.cells.iter() {
+            let span = cell.span.min(column_count - col).max(1);
+            let chrome = horizontal_chrome(page, cell.id);
+            let max_content = max_content_width(page, cell.id, metrics) + chrome;
+            let min_content = min_content_width(page, cell.id, metrics) + chrome;
+            if span == 1 {
+                preferred[col] = preferred[col].max(max_content);
+                minimum[col] = minimum[col].max(min_content);
+                if let Some(hint) = specified_width(page, cell.id) {
+                    preferred[col] = preferred[col].max(hint + chrome);
+                    minimum[col] = minimum[col].max(hint + chrome);
+                }
+            } else {
+                spanning.push((col, span, max_content, min_content));
             }
+            col += span;
         }
+    }
+
+    for (start, span, max_content, min_content) in spanning {
+        let end = (start + span).min(column_count);
+        distribute_deficit(&mut preferred[start..end], max_content);
+        distribute_deficit(&mut minimum[start..end], min_content);
     }
 
     let available = containing_block.content.width;
@@ -77,18 +92,24 @@ pub(super) fn layout_table(
 
     let mut group_top = vec![f32::INFINITY; structure.groups.len()];
     let mut group_bottom = vec![f32::NEG_INFINITY; structure.groups.len()];
+
     for row in &structure.rows {
         let mut row_height = 0.0f32;
-        for (j, &cell) in row.cells.iter().enumerate() {
-            page.layout_tree(cell, block_at(column_x[j], cursor_y, columns[j]), metrics);
+        let mut col = 0usize;
+        for cell in &row.cells {
+            let span = cell.span.min(column_count - col).max(1);
+            let x = column_x[col];
+            let width: f32 = columns[col..col + span].iter().sum();
+            page.layout_tree(cell.id, block_at(x, cursor_y, width), metrics);
             let cell_height = page
-                .get(cell)
+                .get(cell.id)
                 .map(|cell| cell.dimensions.margin_box().height)
                 .unwrap_or_default();
             row_height = row_height.max(cell_height);
+            col += span;
         }
-        for &cell in &row.cells {
-            if let Some(cell_box) = page.layouts.get_mut(&cell) {
+        for cell in &row.cells {
+            if let Some(cell_box) = page.layouts.get_mut(&cell.id) {
                 let d = &cell_box.dimensions;
                 let chrome = d.margin.top
                     + d.margin.bottom
@@ -144,7 +165,13 @@ struct Structure {
 struct RowData {
     id: NodeId,
     group: Option<usize>,
-    cells: Vec<NodeId>,
+    cells: Vec<CellData>,
+}
+
+#[derive(Clone, Copy)]
+struct CellData {
+    id: NodeId,
+    span: usize,
 }
 
 fn collect_structure(page: &PageLayout, table: NodeId) -> Structure {
@@ -192,7 +219,7 @@ fn collect_structure(page: &PageLayout, table: NodeId) -> Structure {
     structure
 }
 
-fn cells_of(page: &PageLayout, row: NodeId) -> Vec<NodeId> {
+fn cells_of(page: &PageLayout, row: NodeId) -> Vec<CellData> {
     let Some(row_box) = page.get(row) else {
         return vec![];
     };
@@ -203,8 +230,30 @@ fn cells_of(page: &PageLayout, row: NodeId) -> Vec<NodeId> {
             page.get(cell)
                 .is_some_and(|cell_box| matches!(cell_box.box_type, BoxType::TableCell(_)))
         })
-        .copied()
+        .map(|&cell| CellData {
+            id: cell,
+            span: span_of(page, cell),
+        })
         .collect()
+}
+
+fn span_of(page: &PageLayout, cell: NodeId) -> usize {
+    page.get(cell)
+        .and_then(|cell| cell.styled_node())
+        .and_then(|node| node.get_attribute("colspan"))
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(1)
+        .max(1)
+}
+
+fn distribute_deficit(columns: &mut [f32], wanted: f32) {
+    let total: f32 = columns.iter().sum();
+    if wanted > total && !columns.is_empty() {
+        let extra = (wanted - total) / columns.len() as f32;
+        for column in columns.iter_mut() {
+            *column += extra;
+        }
+    }
 }
 
 fn horizontal_chrome(page: &PageLayout, cell: NodeId) -> f32 {
@@ -562,5 +611,34 @@ mod tests {
             john.baseline > id.baseline,
             "row 2 baseline must be below row 1"
         );
+    }
+
+    #[test]
+    fn colspan_cell_spans_both_columns() {
+        let html = r#"
+        <body>
+          <table>
+            <tr>
+              <td>a</td>
+              <td>b</td>
+            </tr>
+            <tr>
+              <td colspan="2">subtext line</td>
+            </tr>
+          </table>
+        </body>
+        "#;
+        let page = layout_table_page(html, "body { margin: 0; }", 400.0);
+        let table = find_table(&page);
+
+        let mut tds = vec![];
+        find_all(&page, table, "td", &mut tds);
+        let table_width = content(&page, table).width;
+
+        let wide = content(&page, tds[2]);
+        assert_eq_approx(wide.x, PAD);
+        assert_eq_approx(wide.width, table_width - 2.0 * PAD);
+
+        assert_eq_approx(wide.height, LINE);
     }
 }

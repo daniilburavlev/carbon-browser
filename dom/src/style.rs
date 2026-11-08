@@ -24,6 +24,10 @@ impl StyledNode {
         self.node.tag_name()
     }
 
+    pub fn get_attribute(&self, attr: &str) -> Option<&str> {
+        self.node.get_attribute(attr)
+    }
+
     fn style_node(
         mut node: Node,
         ua: &Stylesheet,
