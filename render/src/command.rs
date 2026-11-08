@@ -182,7 +182,8 @@ pub(crate) fn build_display_list(
                         &par,
                         (
                             scale(text.x, scale_factor),
-                            scale(text.baseline, scale_factor) - scale(line.baseline, scale_factor),
+                            scale(text.baseline, scale_factor) - scale(line.baseline, scale_factor)
+                                + scale(text.font_size, scale_factor),
                         ),
                     );
                 }
