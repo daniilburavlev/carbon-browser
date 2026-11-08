@@ -1,3 +1,5 @@
+use dom::css::{Color, Value};
+use dom::style::find_tag;
 use dom::{
     css::Stylesheet,
     html::Html,
@@ -7,6 +9,7 @@ use dom::{
 };
 
 const HACKERNEWS_PAGE: &str = include_str!("../../example/hackernews.html");
+const LINK_PAGE: &str = include_str!("../../example/link.html");
 
 struct TestFonts;
 
@@ -28,15 +31,7 @@ fn hackernews_fragments() -> Vec<InlineFragment> {
     let dom = Html::parse(HACKERNEWS_PAGE);
     let sheet = Stylesheet::document_stylesheet(&dom);
     let styled = StyledNode::style_tree(dom, sheet);
-    let viewport = Dimensions {
-        content: Rectangle {
-            x: 0.0,
-            y: 0.0,
-            width: 1280.0,
-            height: 0.0,
-        },
-        ..Default::default()
-    };
+    let viewport = viewport();
     let page = PageLayout::new(styled, viewport, &TestFonts);
 
     fn walk(page: &PageLayout, id: NodeId, out: &mut Vec<InlineFragment>) {
@@ -51,6 +46,18 @@ fn hackernews_fragments() -> Vec<InlineFragment> {
     let mut frags = vec![];
     walk(&page, page.root(), &mut frags);
     frags
+}
+
+fn viewport() -> Dimensions {
+    Dimensions {
+        content: Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 0.0,
+        },
+        ..Default::default()
+    }
 }
 
 #[test]
@@ -76,4 +83,39 @@ fn hackernews_inline_text_keeps_single_spaces() {
         (gap - 5.0).abs() < 0.01,
         "'Hacker News' and 'new' are separated by the 5px hnname margin, got gap {gap}"
     );
+}
+
+#[test]
+fn default_links_stylesheet() {
+    let dom = Html::parse(LINK_PAGE);
+    let sheet = Stylesheet::document_stylesheet(&dom);
+    let styled = StyledNode::style_tree(dom, sheet);
+    let a = find_tag(&styled, "a").unwrap();
+    let Value::ColorValue(color) = a.specified_values.get("color").unwrap() else {
+        panic!("invalid value type for 'a' color");
+    };
+    assert_eq!(*color, Color::rgb(0, 0, 238));
+}
+
+#[test]
+fn redefine_text_color() {
+    let html = r#"
+    <!doctype html>
+    <html>
+        <head>
+          <style>.redefine { color: black; }</style>
+        </head>
+        <body>
+            <a class="redefine" color="red" href="https://google.com">Google</a>
+        </body>
+    </html>
+    "#;
+    let dom = Html::parse(html);
+    let sheet = Stylesheet::document_stylesheet(&dom);
+    let styled = StyledNode::style_tree(dom, sheet);
+    let a = find_tag(&styled, "a").unwrap();
+    let Value::ColorValue(color) = a.specified_values.get("color").unwrap() else {
+        panic!("invalid value type for 'a' color");
+    };
+    assert_eq!(*color, Color::BLACK);
 }

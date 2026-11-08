@@ -11,18 +11,18 @@ const FAMILY_MONO: &str = "DejaVuSansMono";
 
 const FONT_FILES: [(FontFace, &str, &str); 5] = [
     (FontFace::Regular, FAMILY_SANS, "DejaVuSans.ttf"),
-    (FontFace::Regular, FAMILY_SANS_BOLD, "DejaVuSans-Bold.ttf"),
+    (FontFace::Bold, FAMILY_SANS_BOLD, "DejaVuSans-Bold.ttf"),
     (
-        FontFace::Regular,
+        FontFace::Italic,
         FAMILY_SANS_ITALIC,
         "DejaVuSans-Oblique.ttf",
     ),
     (
-        FontFace::Regular,
+        FontFace::BoldItalic,
         FAMILY_SANS_BOLD_ITALIC,
         "DejaVuSans-BoldOblique.ttf",
     ),
-    (FontFace::Regular, FAMILY_MONO, "DejaVuSansMono.ttf"),
+    (FontFace::Monospace, FAMILY_MONO, "DejaVuSansMono.ttf"),
 ];
 
 /// The family label a `FontFace` is registered under.

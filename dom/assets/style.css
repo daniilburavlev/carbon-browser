@@ -31,12 +31,11 @@ table,
 thead,
 tbody,
 tfoot,
-tr,
 hr,
 address,
 fieldset,
 figcaption {
-    display: block;
+  display: block;
 }
 
 /* Things that should never render. */
@@ -50,54 +49,54 @@ noscript,
 template,
 base,
 param {
-    display: none;
+  display: none;
 }
 
 li {
-    display: list-item;
+  display: list-item;
 }
 
 body {
-    margin: 8px;
-    color: #000000;
-    font-size: 16px;
-    line-height: 1.3;
+  margin: 8px;
+  color: #000000;
+  font-size: 16px;
+  line-height: 1.3;
 }
 
 h1 {
-    font-size: 32px;
-    font-weight: bold;
-    margin: 16px;
+  font-size: 32px;
+  font-weight: bold;
+  margin: 16px;
 }
 
 h2 {
-    font-size: 24px;
-    font-weight: bold;
-    margin: 14px;
+  font-size: 24px;
+  font-weight: bold;
+  margin: 14px;
 }
 
 h3 {
-    font-size: 20px;
-    font-weight: bold;
-    margin: 12px;
+  font-size: 20px;
+  font-weight: bold;
+  margin: 12px;
 }
 
 h4 {
-    font-size: 16px;
-    font-weight: bold;
-    margin: 12px;
+  font-size: 16px;
+  font-weight: bold;
+  margin: 12px;
 }
 
 h5 {
-    font-size: 14px;
-    font-weight: bold;
-    margin: 12px;
+  font-size: 14px;
+  font-weight: bold;
+  margin: 12px;
 }
 
 h6 {
-    font-size: 12px;
-    font-weight: bold;
-    margin: 12px;
+  font-size: 12px;
+  font-weight: bold;
+  margin: 12px;
 }
 
 p,
@@ -106,70 +105,105 @@ ol,
 dl,
 blockquote,
 pre {
-    margin: 12px;
+  margin: 12px;
 }
 
 ul,
 ol {
-    padding: 24px;
+  padding: 24px;
 }
 
 li {
-    margin: 2px;
+  margin: 2px;
 }
 
 blockquote {
-    padding: 8px;
+  padding: 8px;
 }
 
 b,
 strong,
 th {
-    font-weight: bold;
+  font-weight: bold;
 }
 
 i,
 em {
-    font-style: italic;
+  font-style: italic;
 }
 
 small {
-    font-size: 13px;
+  font-size: 13px;
 }
 
 pre,
 code,
 tt {
-    font-family: monospace;
+  font-family: monospace;
 }
 
 a {
-    color: #0000ee;
+  color: #0000ee;
 }
 
 h1 a,
 h2 a {
-    color: #0000ee;
+  color: #0000ee;
 }
 
 hr {
-    margin: 8px;
-    padding: 1px;
-    background: #cccccc;
+  margin: 8px;
+  padding: 1px;
+  background: #cccccc;
 }
 
 td,
 th {
-    padding: 2px;
+  padding: 2px;
 }
 
-/* Make headers/cells in table-based layouts (Hacker News!) behave like blocks so their content still stacks readably even without real table layout. */
-table, thead, tbody, tfoot, tr, hr, address, fieldset, figcaption, center,
-main, details, summary, dir, menu, caption {
-    display: block;
+thead,
+tbody,
+tfoot,
+hr,
+address,
+fieldset,
+figcaption,
+center,
+main,
+details,
+summary,
+dir,
+menu {
+  display: block;
+}
+
+thead {
+  display: table-header-group;
+}
+
+tbody {
+  display: table-row-group;
+}
+
+tfoot {
+  display: table-footer-group;
+}
+
+caption {
+  text-align: center;
+  display: table-caption;
+}
+
+table {
+  display: table;
+}
+
+tr {
+  display: table-row;
 }
 
 td,
 th {
-    display: block;
+  display: table-cell;
 }

@@ -7,18 +7,20 @@ use crate::{
 };
 use std::collections::HashMap;
 
+pub mod box_type;
 pub mod dimensions;
 pub mod edge_sizes;
 pub mod node;
 pub mod rectangle;
 pub mod surface;
+pub mod table;
 
 #[derive(Clone, Debug)]
 pub struct PageLayout {
     id_gen: NodeIdGen,
+    root_id: NodeId,
     rtree: RTree<PageArea>,
     layouts: HashMap<NodeId, LayoutBox>,
-    root_id: NodeId,
 }
 
 impl PageLayout {
@@ -81,20 +83,26 @@ impl PageLayout {
         containing_block: Dimensions,
         metrics: &dyn FontMetrics,
     ) {
-        let is_block = if let Some(layout) = self.layouts.get_mut(&node_id) {
+        let kind = if let Some(layout) = self.layouts.get_mut(&node_id) {
             layout.calculate_block_width(containing_block);
             layout.calculate_block_position(containing_block);
-            matches!(layout.box_type, BoxType::Block(_))
+            match &layout.box_type {
+                BoxType::Table(_) => FlowKind::Table,
+                BoxType::Inline(_) | BoxType::Anonymous => FlowKind::Inline,
+                _ => FlowKind::Block,
+            }
         } else {
             return;
         };
-        if is_block {
-            self.layout_block_children(node_id, metrics);
-            if let Some(layout) = self.layouts.get_mut(&node_id) {
-                layout.calculate_block_height();
+        match kind {
+            FlowKind::Table => table::layout_table(self, node_id, containing_block, metrics),
+            FlowKind::Block => {
+                self.layout_block_children(node_id, metrics);
+                if let Some(layout) = self.layouts.get_mut(&node_id) {
+                    layout.calculate_block_height();
+                }
             }
-        } else {
-            self.layout_inline(node_id, metrics);
+            FlowKind::Inline => self.layout_inline(node_id, metrics),
         }
     }
 
@@ -167,12 +175,31 @@ pub struct LayoutBox {
     pub fragments: Vec<InlineFragment>,
 }
 
+#[derive(Clone, Copy)]
+enum FlowKind {
+    Table,
+    Block,
+    Inline,
+}
+
 impl LayoutBox {
     pub fn styled_node(&self) -> Option<&StyledNode> {
         match &self.box_type {
-            BoxType::Block(node) | BoxType::Inline(node) => Some(node),
+            BoxType::Block(node)
+            | BoxType::Inline(node)
+            | BoxType::Table(node)
+            | BoxType::TableCaption(node)
+            | BoxType::TableHeaderGroup(node)
+            | BoxType::TableRowGroup(node)
+            | BoxType::TableRow(node)
+            | BoxType::TableCell(node)
+            | BoxType::TableFooterGroup(node) => Some(node),
             BoxType::Anonymous => None,
         }
+    }
+
+    pub fn tag_name(&self) -> Option<&str> {
+        self.box_type.tag_name()
     }
 
     fn new(level: i32, box_type: BoxType) -> Self {
@@ -371,6 +398,7 @@ enum LengthOrAuto {
     Auto,
 }
 
+pub use box_type::BoxType;
 pub use node::NodeId;
 
 use LengthOrAuto::{Auto, Length};
@@ -478,6 +506,7 @@ struct InlineFlow<'m> {
     fragments: Vec<InlineFragment>,
     pending_space: bool,
     height: f32,
+    max_x: f32,
 }
 
 impl<'m> InlineFlow<'m> {
@@ -500,6 +529,7 @@ impl<'m> InlineFlow<'m> {
             fragments: vec![],
             pending_space: false,
             height: 0.0,
+            max_x: x,
         }
     }
 
@@ -588,6 +618,7 @@ impl<'m> InlineFlow<'m> {
             line_height: m.line_height,
         });
         self.cursor_x += word_w;
+        self.max_x = self.max_x.max(self.cursor_x);
     }
 
     /// End the current line: align everyone to the tallest baseline, commit the
@@ -626,13 +657,6 @@ impl<'m> InlineFlow<'m> {
     }
 }
 
-#[derive(Clone, Debug)]
-pub enum BoxType {
-    Block(StyledNode),
-    Inline(StyledNode),
-    Anonymous,
-}
-
 fn build_layout_tree(
     level: i32,
     id_gen: &NodeIdGen,
@@ -641,13 +665,7 @@ fn build_layout_tree(
 ) -> NodeId {
     let id = id_gen.next();
     let children = std::mem::take(&mut style_node.children);
-    let mut root = LayoutBox::new(
-        level,
-        match effective_display(&style_node) {
-            Display::Inline => BoxType::Inline(style_node),
-            _ => BoxType::Block(style_node),
-        },
-    );
+    let mut root = LayoutBox::new(level, box_type_for(style_node));
     for child in children {
         match effective_display(&child) {
             Display::None => {}
@@ -664,6 +682,20 @@ fn build_layout_tree(
     id
 }
 
+fn box_type_for(node: StyledNode) -> BoxType {
+    match effective_display(&node) {
+        Display::Inline => BoxType::Inline(node),
+        Display::Table => BoxType::Table(node),
+        Display::TableRow => BoxType::TableRow(node),
+        Display::TableCell => BoxType::TableCell(node),
+        Display::TableCaption => BoxType::TableCaption(node),
+        Display::TableRowGroup => BoxType::TableRowGroup(node),
+        Display::TableHeaderGroup => BoxType::TableHeaderGroup(node),
+        Display::TableFooterGroup => BoxType::TableFooterGroup(node),
+        _ => BoxType::Block(node),
+    }
+}
+
 fn effective_display(node: &StyledNode) -> Display {
     match node.display() {
         Display::Inline if node.children.iter().any(is_block_level) => Display::Block,
@@ -673,9 +705,11 @@ fn effective_display(node: &StyledNode) -> Display {
 
 fn is_block_level(node: &StyledNode) -> bool {
     match node.display() {
-        Display::Block | Display::ListItem => true,
-        Display::None => false,
         Display::Inline => node.children.iter().any(is_block_level),
+        Display::None => false,
+        Display::TableCell => false,
+        Display::TableRow => false,
+        _ => true,
     }
 }
 
@@ -687,6 +721,21 @@ fn print_box(layouts: &HashMap<NodeId, LayoutBox>, id: NodeId, depth: usize, out
     let label = match &b.box_type {
         BoxType::Block(n) => format!("block <{}>", n.node.tag_name().unwrap_or("?")),
         BoxType::Inline(n) => format!("inline <{}>", n.node.tag_name().unwrap_or("#text")),
+        BoxType::Table(n) => format!("table <{}>", n.node.tag_name().unwrap_or("?")),
+        BoxType::TableCaption(n) => {
+            format!("table-caption <{}>", n.node.tag_name().unwrap_or("?"))
+        }
+        BoxType::TableHeaderGroup(n) => {
+            format!("table-header-group <{}>", n.node.tag_name().unwrap_or("?"))
+        }
+        BoxType::TableRowGroup(n) => {
+            format!("table-row-group <{}>", n.node.tag_name().unwrap_or("?"))
+        }
+        BoxType::TableRow(n) => format!("table-row <{}>", n.node.tag_name().unwrap_or("?")),
+        BoxType::TableCell(n) => format!("table-cell <{}>", n.node.tag_name().unwrap_or("?")),
+        BoxType::TableFooterGroup(n) => {
+            format!("table-footer-group <{}>", n.node.tag_name().unwrap_or("?"))
+        }
         BoxType::Anonymous => "anonymous".to_owned(),
     };
     let c = b.dimensions.content;

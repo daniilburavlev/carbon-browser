@@ -394,7 +394,7 @@ fn is_identifier_char(c: char) -> bool {
 
 fn parse_color_function(word: &str, parser: &mut Parser) -> Option<Color> {
     let fname = word.to_ascii_lowercase();
-    if fname != "rgb" || fname != "rgba" {
+    if fname != "rgb" && fname != "rgba" {
         return None;
     }
     if parser.next_char() != '(' {
@@ -518,7 +518,7 @@ pub enum Unit {
     Vh,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Color {
     pub r: u8,
     pub g: u8,

@@ -1,3 +1,5 @@
+use std::str::Chars;
+
 use crate::html::{
     Node,
     dom::{AttrMap, ElementData},
@@ -34,7 +36,7 @@ impl TreeBuilder {
         // run of whitespace into a single space. Dropping whitespace here
         // would glue inline siblings together, e.g. '106 points' + ' by ' +
         // 'work' would render as '106 pointsbyworik'
-        if text.is_empty() {
+        if text.is_empty() || is_ascii_whitespace(text.chars()) {
             return;
         }
         self.append(Node::Text(text));
@@ -132,4 +134,13 @@ impl TreeBuilder {
             children,
         }
     }
+}
+
+fn is_ascii_whitespace(chars: Chars<'_>) -> bool {
+    for c in chars {
+        if !c.is_ascii_whitespace() {
+            return false;
+        }
+    }
+    true
 }

@@ -10,7 +10,14 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[[bench]]
+name = "dom_benchmark"
+harness = false
+
 [dependencies]
 common.workspace = true
 rstar.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true

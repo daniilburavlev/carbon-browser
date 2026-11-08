@@ -172,7 +172,7 @@ pub(crate) fn build_display_list(
                     &TextStyle::new(
                         family_for(text.face),
                         scale(text.font_size, scale_factor),
-                        map_color(Color::BLACK),
+                        map_color(text.color),
                     ),
                 );
                 let mut par = p.build();
@@ -315,5 +315,35 @@ mod tests {
             .find(|t| t.text == "world")
             .expect("a world fragment");
         assert_eq!(world.face, FontFace::Bold);
+    }
+
+    #[test]
+    fn bold_font_face() {
+        let family = family_for(FontFace::Bold);
+        assert_eq!(family, "DejaVuSans-Bold");
+    }
+
+    #[test]
+    fn mono_font_face() {
+        let family = family_for(FontFace::Monospace);
+        assert_eq!(family, "DejaVuSansMono");
+    }
+
+    #[test]
+    fn italic_font_face() {
+        let family = family_for(FontFace::Italic);
+        assert_eq!(family, "DejaVuSans-Oblique");
+    }
+
+    #[test]
+    fn italic_bold_font_face() {
+        let family = family_for(FontFace::Bold);
+        assert_eq!(family, "DejaVuSans-Bold");
+    }
+
+    #[test]
+    fn regular_font_face() {
+        let family = family_for(FontFace::Regular);
+        assert_eq!(family, "DejaVuSans");
     }
 }

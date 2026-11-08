@@ -20,6 +20,10 @@ impl StyledNode {
         Self::style_node(root, &ua, &author, &PropertyMap::new())
     }
 
+    pub fn tag_name(&self) -> Option<&str> {
+        self.node.tag_name()
+    }
+
     fn style_node(
         mut node: Node,
         ua: &Stylesheet,
@@ -34,7 +38,7 @@ impl StyledNode {
         let to_inherit = inheritable_subset(&specified_values);
 
         let children = if let Node::Element { children, .. } = &mut node {
-            let children = std::mem::replace(children, vec![]);
+            let children = std::mem::take(children);
             children
                 .into_iter()
                 .map(|child| Self::style_node(child, ua, author, &to_inherit))
@@ -63,6 +67,14 @@ impl StyledNode {
             Some("list-item") => Display::ListItem,
             Some("none") => Display::None,
             Some("inline") => Display::Inline,
+            Some("table") => Display::Table,
+            Some("table-row-group") => Display::TableRowGroup,
+            Some("table-header-group") => Display::TableHeaderGroup,
+            Some("table-footer-group") => Display::TableFooterGroup,
+            Some("table-row") => Display::TableRow,
+            Some("table-cell") => Display::TableCell,
+            Some("table-column") => Display::TableColumn,
+            Some("table-caption") => Display::TableCaption,
             Some(_) => Display::Block,
             None => Display::Inline,
         }
@@ -200,7 +212,31 @@ pub enum Display {
     Inline,
     Block,
     ListItem,
+    Table,
+    // These elements behave like '<tbody>' HTML elements
+    TableRowGroup,
+    // These elements behave like '<thead>' HTML elements
+    TableHeaderGroup,
+    // These elements behave like '<tfoot>' HTML elements
+    TableFooterGroup,
+    // These elements behave like '<tr>' HTML elements
+    TableRow,
+    // These elements behave like '<td>' HTML elements
+    TableCell,
+    // These elements behave like '<colgroup>' HTML elements
+    TableColumnGroup,
+    // These elements behave like '<col>' HTML elements
+    TableColumn,
+    // These elements behave like '<caption>' HTML elements
+    TableCaption,
     None,
+}
+
+pub fn find_tag<'a>(node: &'a StyledNode, tag: &str) -> Option<&'a StyledNode> {
+    if node.node.tag_name() == Some(tag) {
+        return Some(node);
+    }
+    node.children.iter().find_map(|c| find_tag(c, tag))
 }
 
 #[cfg(test)]
@@ -313,12 +349,5 @@ mod tests {
     #[test]
     fn unmatched_color_is_none_at_root() {
         assert_eq!(style("<html></html>", ""), "None");
-    }
-
-    fn find_tag<'a>(node: &'a StyledNode, tag: &str) -> Option<&'a StyledNode> {
-        if node.node.tag_name() == Some(tag) {
-            return Some(node);
-        }
-        node.children.iter().find_map(|c| find_tag(c, tag))
     }
 }
