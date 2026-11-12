@@ -21,6 +21,10 @@ impl Stylesheet {
         collect_style_text(dom, &mut text);
         Self::parse(&text)
     }
+
+    pub fn concat(&mut self, other: Self) {
+        self.rules.extend(other.rules);
+    }
 }
 
 fn collect_style_text(node: &Node, out: &mut String) {

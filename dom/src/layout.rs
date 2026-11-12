@@ -57,6 +57,10 @@ impl PageLayout {
             .unwrap_or(&[])
     }
 
+    pub fn layouts(&self) -> Vec<&LayoutBox> {
+        self.layouts.values().collect()
+    }
+
     /// Debug dump of the whole box tree, indented by depth.
     pub fn tree_to_string(&self) -> String {
         let mut out = String::new();
@@ -200,6 +204,10 @@ impl LayoutBox {
 
     pub fn tag_name(&self) -> Option<&str> {
         self.box_type.tag_name()
+    }
+
+    pub fn get_attribute(&self, attr: &str) -> Option<&str> {
+        self.box_type.get_attribute(attr)
     }
 
     fn new(level: i32, box_type: BoxType) -> Self {

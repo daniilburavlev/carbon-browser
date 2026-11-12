@@ -6,7 +6,7 @@ pub const FILE_SCHEMA: &str = "file";
 
 const MIN_SCHEMA_LEN: usize = 5;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Schema {
     Http,
     Https,

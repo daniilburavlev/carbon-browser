@@ -21,7 +21,7 @@ impl Request {
         req_headers: Headers,
         body: Option<Box<[u8]>>,
     ) -> AppResult<Self> {
-        let url = url.try_into()?;
+        let url = url.try_into_url()?;
         let mut headers = Headers::common()?;
         if let Some(host) = url.host() {
             headers.host(host);

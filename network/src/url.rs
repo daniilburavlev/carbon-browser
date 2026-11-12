@@ -5,7 +5,9 @@ use crate::url::{error::UrlError, schema::Schema};
 pub(crate) mod error;
 pub(crate) mod schema;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+const PATH_PATTERNS: &[&str] = &["../", "./", "~/", "/"];
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Url {
     schema: Option<Schema>,
     username: Option<String>,
@@ -115,6 +117,50 @@ impl Url {
         }
         None
     }
+
+    pub fn is_path_url(&self) -> bool {
+        self.schema.is_some_and(|s| s == Schema::File) || self.host.is_none() && self.path.is_some()
+    }
+
+    pub fn set_schema(&mut self, schema: Schema) {
+        self.schema = Some(schema);
+    }
+
+    pub fn set_host(&mut self, host: String) {
+        self.host = Some(host);
+    }
+
+    pub fn set_port(&mut self, port: u16) {
+        self.port = Some(port);
+    }
+
+    pub fn base_url(&self) -> Self {
+        let mut base_url = Self::default();
+        match &self.schema {
+            Some(Schema::Http) => base_url.set_schema(Schema::Http),
+            Some(Schema::Https) => base_url.set_schema(Schema::Https),
+            _ => {}
+        }
+        if let Some(host) = self.host.clone() {
+            base_url.set_host(host);
+        }
+        if let Some(port) = &self.port {
+            base_url.set_port(*port);
+        }
+        base_url
+    }
+
+    pub fn replace(&mut self, other: &Self) {
+        if let Some(schema) = other.schema {
+            self.schema = Some(schema);
+        }
+        if let Some(host) = other.host.clone() {
+            self.host = Some(host);
+        }
+        if let Some(port) = other.port {
+            self.port = Some(port);
+        }
+    }
 }
 
 impl TryFrom<&str> for Url {
@@ -133,11 +179,27 @@ impl TryFrom<String> for Url {
     }
 }
 
-pub trait TryIntoUrl: TryInto<Url, Error = AppError> {}
+pub trait TryIntoUrl {
+    fn try_into_url(self) -> AppResult<Url>;
+}
 
-impl TryIntoUrl for String {}
+impl TryIntoUrl for String {
+    fn try_into_url(self) -> AppResult<Url> {
+        self.try_into()
+    }
+}
 
-impl TryIntoUrl for &str {}
+impl TryIntoUrl for &str {
+    fn try_into_url(self) -> AppResult<Url> {
+        self.try_into()
+    }
+}
+
+impl TryIntoUrl for Url {
+    fn try_into_url(self) -> AppResult<Url> {
+        Ok(self)
+    }
+}
 
 fn parse_fragment(url: &str) -> (&str, Option<String>) {
     if let Some(index) = url.find('#') {
@@ -166,7 +228,7 @@ fn parse_query(url: &str) -> (&str, Option<String>) {
 }
 
 fn parse_path(url: &str) -> (&str, Option<String>) {
-    if let Some(index) = url.find('/') {
+    if let Some(index) = find_first(url, PATH_PATTERNS) {
         let path = if index == url.len() {
             None
         } else {
@@ -190,7 +252,9 @@ fn parse_creds_host_port(url: &str) -> AppResult<(Option<&str>, &str)> {
 }
 
 fn parse_host_port(host_port: &str) -> AppResult<(Option<String>, Option<u16>)> {
-    if let Some(index) = host_port.find(':') {
+    if host_port.is_empty() {
+        Ok((None, None))
+    } else if let Some(index) = host_port.find(':') {
         if index == host_port.len() {
             return Err(UrlError::InvalidUrl.into());
         }
@@ -218,6 +282,10 @@ fn parse_creds(creds: Option<&str>) -> (Option<String>, Option<String>) {
     } else {
         (None, None)
     }
+}
+
+fn find_first(s: &str, patterns: &[&str]) -> Option<usize> {
+    patterns.iter().filter_map(|p| s.find(p)).min_by_key(|i| *i)
 }
 
 #[cfg(test)]
@@ -249,5 +317,22 @@ mod tests {
         assert!(url.port.is_none());
         assert!(url.query.is_none());
         assert!(url.fragment.is_none());
+    }
+
+    #[test]
+    fn parse_url_with_path_only() {
+        let url = Url::parse("./home/root/password").unwrap();
+        assert!(url.host.is_none());
+        assert!(url.is_path_url());
+        assert_eq!(url.path.unwrap(), "./home/root/password");
+    }
+
+    #[test]
+    fn parse_url_get_base_url() {
+        let url = Url::parse("https://example.com:1337/some/path?query=some").unwrap();
+        let base_url = url.base_url();
+        assert_eq!(base_url.schema.unwrap(), Schema::Https);
+        assert_eq!(base_url.host.unwrap(), "example.com");
+        assert_eq!(base_url.port.unwrap(), 1337);
     }
 }
