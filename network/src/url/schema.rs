@@ -6,7 +6,7 @@ pub const FILE_SCHEMA: &str = "file";
 
 const MIN_SCHEMA_LEN: usize = 5;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Schema {
     Http,
     Https,
@@ -60,6 +60,16 @@ impl PartialEq<&str> for Schema {
             Self::Http => HTTP_SCHEMA == *other,
             Self::Https => HTTPS_SCHEMA == *other,
             Self::File => FILE_SCHEMA == *other,
+        }
+    }
+}
+
+impl std::fmt::Display for Schema {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Http => write!(f, "http"),
+            Self::Https => write!(f, "https"),
+            Self::File => write!(f, "file"),
         }
     }
 }
