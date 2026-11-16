@@ -64,6 +64,16 @@ impl PartialEq<&str> for Schema {
     }
 }
 
+impl std::fmt::Display for Schema {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Http => write!(f, "http"),
+            Self::Https => write!(f, "https"),
+            Self::File => write!(f, "file"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

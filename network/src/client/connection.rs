@@ -16,8 +16,8 @@ use crate::{
 };
 
 enum Stream {
-    Tcp(BufReader<TcpStream>),
-    Tls(BufReader<TlsStream<TcpStream>>),
+    Tcp(Box<BufReader<TcpStream>>),
+    Tls(Box<BufReader<TlsStream<TcpStream>>>),
 }
 
 impl Stream {
@@ -61,7 +61,7 @@ impl Connection {
 
     async fn tcp(addr: SocketAddr) -> AppResult<Self> {
         let stream = TcpStream::connect(addr).await?;
-        let stream = Stream::Tcp(BufReader::new(stream));
+        let stream = Stream::Tcp(Box::new(BufReader::new(stream)));
         Ok(Connection {
             addr,
             stream: Arc::new(Mutex::new(stream)),
@@ -73,7 +73,7 @@ impl Connection {
         let stream = TcpStream::connect(addr).await?;
         let domain = ServerName::try_from(domain).map_err(|e| AppError::IO(e.to_string()))?;
         let stream = connector.connect(domain, stream).await?;
-        let stream = Stream::Tls(BufReader::new(stream));
+        let stream = Stream::Tls(Box::new(BufReader::new(stream)));
         Ok(Self {
             addr,
             stream: Arc::new(Mutex::new(stream)),

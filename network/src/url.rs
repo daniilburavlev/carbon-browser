@@ -201,6 +201,35 @@ impl TryIntoUrl for Url {
     }
 }
 
+impl std::fmt::Display for Url {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(username) = &self.username
+            && let Some(password) = &self.password
+        {
+            write!(f, "{username}:{password}@")?;
+        }
+        if let Some(schema) = &self.schema {
+            write!(f, "{schema}://",)?;
+        }
+        if let Some(host) = &self.host {
+            write!(f, "{host}")?;
+        }
+        if let Some(port) = &self.port {
+            write!(f, ":{}", *port)?;
+        }
+        if let Some(path) = &self.path {
+            write!(f, "{path}")?;
+        }
+        if let Some(query) = &self.query {
+            write!(f, "{query}")?;
+        }
+        if let Some(fragment) = &self.fragment {
+            write!(f, "{fragment}")?;
+        }
+        Ok(())
+    }
+}
+
 fn parse_fragment(url: &str) -> (&str, Option<String>) {
     if let Some(index) = url.find('#') {
         let fragment = if index == url.len() {
