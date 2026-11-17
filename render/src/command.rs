@@ -203,6 +203,7 @@ pub(crate) fn build_viewport_list(
     b.clip_rect(
         Rect::new(0.0, 0.0, viewport.0, viewport.1),
         valo::ClipOp::Intersect,
+        true,
     );
     b.translate(-offset.0, -offset.1);
     b.draw_display_list(content);

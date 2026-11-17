@@ -106,7 +106,9 @@ impl Page {
     }
 
     pub(crate) fn click(&self, point: Point) {
-        self.layout.find_by_position(point);
+        if let Some(layout) = self.layout.find_by_position(point, self.scale_factor) {
+            tracing::info!("clicked: {:?}", layout);
+        }
     }
 
     fn set_offset(&mut self, x: f32, y: f32) -> bool {

@@ -191,7 +191,6 @@ tfoot {
 }
 
 caption {
-  text-align: center;
   display: table-caption;
 }
 
@@ -206,4 +205,9 @@ tr {
 td,
 th {
   display: table-cell;
+}
+
+button {
+  display: inline-block;
+  background: #e6e6e6;
 }

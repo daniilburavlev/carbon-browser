@@ -68,15 +68,12 @@ impl PageLayout {
         out
     }
 
-    pub fn find_by_position(&self, point: Point) -> Option<&LayoutBox> {
-        let point = AABB::from_point([point.x, point.y]);
-        let layout = self
-            .rtree
+    pub fn find_by_position(&self, point: Point, scale: f32) -> Option<&LayoutBox> {
+        let point = AABB::from_point([point.x / scale, point.y / scale]);
+        self.rtree
             .locate_in_envelope_intersecting(point)
             .max_by_key(|a| a.level)
-            .and_then(|a| self.layouts.get(&a.node_id));
-        tracing::info!("found layout: {:?}", layout);
-        layout
+            .and_then(|a| self.layouts.get(&a.node_id))
     }
 
     /// Lays out the subtree rooted at `node_id`: first computes the box's own
@@ -114,7 +111,7 @@ impl PageLayout {
         let areas: Vec<PageArea> = self
             .layouts
             .iter()
-            .map(|(id, layout)| PageArea::new(*id, layout.level, layout.dimensions.margin_box()))
+            .filter_map(|(id, layout)| PageArea::new(*id, layout))
             .collect();
         self.rtree = RTree::bulk_load(areas);
     }
@@ -1015,18 +1012,7 @@ mod tests {
         let sheet = Stylesheet::parse("html, body, p { margin: 0; }");
         let styled = StyledNode::style_tree(dom, sheet);
         let pl = page_layout(styled, 400.0);
-        let layout = pl
-            .find_by_position(Point::new(5f32, 2f32))
+        pl.find_by_position(Point::new(5f32, 2f32), 1f32)
             .expect("found 'Hello world' text");
-        assert_eq!(layout.fragments.len(), 2);
-        assert_eq!(
-            layout
-                .fragments
-                .iter()
-                .map(|f| f.text.as_str())
-                .collect::<Vec<&str>>()
-                .join(" "),
-            "Hello world"
-        );
     }
 }

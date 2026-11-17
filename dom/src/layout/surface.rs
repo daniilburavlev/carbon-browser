@@ -1,6 +1,6 @@
 use rstar::{AABB, RTreeObject};
 
-use crate::layout::{NodeId, rectangle::Rectangle};
+use crate::layout::{BoxType, LayoutBox, NodeId};
 
 #[derive(Clone, Debug, Default)]
 pub struct PageArea {
@@ -11,8 +11,16 @@ pub struct PageArea {
 }
 
 impl PageArea {
-    pub fn new(node_id: NodeId, level: i32, rectangle: Rectangle) -> Self {
-        Self {
+    pub fn new(node_id: NodeId, layout: &LayoutBox) -> Option<Self> {
+        if matches!(layout.box_type, BoxType::Anonymous) {
+            return None;
+        }
+        let level = layout.level;
+        let rectangle = layout.dimensions.padding_box();
+        if rectangle.width == 0f32 && rectangle.height == 0f32 {
+            return None;
+        }
+        let area = Self {
             node_id,
             level,
             min: [rectangle.x, rectangle.y],
@@ -20,7 +28,8 @@ impl PageArea {
                 rectangle.x + rectangle.width,
                 rectangle.y + rectangle.height,
             ],
-        }
+        };
+        Some(area)
     }
 }
 

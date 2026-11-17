@@ -1,3 +1,4 @@
+use common::point::Point;
 use dom::css::{Color, Value};
 use dom::style::find_tag;
 use dom::{
@@ -118,4 +119,64 @@ fn redefine_text_color() {
         panic!("invalid value type for 'a' color");
     };
     assert_eq!(*color, Color::BLACK);
+}
+
+#[test]
+fn index_areas() {
+    let html = r#"
+    <!doctype html>
+    <html lang="en">
+    <head>
+        <style>
+            div {
+                width: 100px;
+                height: 100px;
+            }
+        </style>
+    </head>
+    <body>
+        <div></div>
+        <div></div>
+    </body>
+    </html>
+    "#;
+    let dom = Html::parse(html);
+    let sheet = Stylesheet::document_stylesheet(&dom);
+    let styled = StyledNode::style_tree(dom, sheet);
+    let pl = PageLayout::new(styled, viewport(), &TestFonts);
+    assert!(
+        pl.find_by_position(Point::new(10f32, 10f32), 1f32)
+            .is_some()
+    );
+    assert!(
+        pl.find_by_position(Point::new(10f32, 150f32), 1f32)
+            .is_some()
+    );
+}
+
+#[test]
+fn button_click() {
+    let html = r#"
+    <html>
+    <body>
+        <div>Test</div>
+        <button>Click</button>
+    </body>
+    </html>
+    "#;
+    let dom = Html::parse(html);
+    let sheet = Stylesheet::document_stylesheet(&dom);
+    let styled = StyledNode::style_tree(dom, sheet);
+    let pl = PageLayout::new(styled, viewport(), &TestFonts);
+    for layout in pl.layouts() {
+        if let Some(tag) = layout.tag_name()
+            && tag == "button"
+        {
+            println!("{:#?}", layout);
+        } else if let Some(tag) = layout.tag_name()
+            && tag == "div"
+        {
+            println!("{:#?}", layout);
+        }
+    }
 }
