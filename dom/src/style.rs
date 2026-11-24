@@ -71,6 +71,7 @@ impl StyledNode {
             Some("list-item") => Display::ListItem,
             Some("none") => Display::None,
             Some("inline") => Display::Inline,
+            Some("inline-block") => Display::InlineBlock,
             Some("table") => Display::Table,
             Some("table-row-group") => Display::TableRowGroup,
             Some("table-header-group") => Display::TableHeaderGroup,
@@ -82,6 +83,10 @@ impl StyledNode {
             Some(_) => Display::Block,
             None => Display::Inline,
         }
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        self.node.text()
     }
 }
 
@@ -214,6 +219,7 @@ pub fn user_agent_stylesheet() -> Stylesheet {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Display {
     Inline,
+    InlineBlock,
     Block,
     ListItem,
     Table,

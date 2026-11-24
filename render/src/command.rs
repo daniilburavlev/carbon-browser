@@ -234,7 +234,7 @@ mod tests {
         let sheet = Stylesheet::parse(css);
         let styled = StyledNode::style_tree(dom, sheet);
         let viewport = Dimensions {
-            content: Rectangle {
+            full: Rectangle {
                 x: 0.0,
                 y: 0.0,
                 width: 200.0,

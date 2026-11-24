@@ -1,5 +1,5 @@
 use crate::{
-    css::{Color, Value},
+    css::Value,
     html::Node,
     layout::{dimensions::Dimensions, surface::PageArea},
     style::{Display, StyledNode},
@@ -10,6 +10,7 @@ use std::collections::HashMap;
 pub mod box_type;
 pub mod dimensions;
 pub mod edge_sizes;
+mod inline_style;
 pub mod node;
 pub mod rectangle;
 pub mod surface;
@@ -25,7 +26,7 @@ pub struct PageLayout {
 
 impl PageLayout {
     pub fn new(node: StyledNode, mut viewport: Dimensions, metrics: &dyn FontMetrics) -> Self {
-        viewport.content.height = 0.0;
+        viewport.full.height = 0.0;
         let mut page_layout = Self {
             id_gen: NodeIdGen::default(),
             rtree: RTree::default(),
@@ -83,27 +84,113 @@ impl PageLayout {
         node_id: NodeId,
         containing_block: Dimensions,
         metrics: &dyn FontMetrics,
-    ) {
-        let kind = if let Some(layout) = self.layouts.get_mut(&node_id) {
-            layout.calculate_block_width(containing_block);
-            layout.calculate_block_position(containing_block);
-            match &layout.box_type {
-                BoxType::Table(_) => FlowKind::Table,
-                BoxType::Inline(_) | BoxType::Anonymous => FlowKind::Inline,
-                _ => FlowKind::Block,
-            }
-        } else {
-            return;
+    ) -> Option<Dimensions> {
+        let layout = self.layouts.get_mut(&node_id)?;
+        let kind = match &layout.box_type {
+            BoxType::Table(_) => FlowKind::Table,
+            BoxType::Inline(_) | BoxType::Anonymous => FlowKind::Inline,
+            BoxType::InlineBlock(_) => FlowKind::InlineBlock,
+            _ => FlowKind::Block,
         };
         match kind {
-            FlowKind::Table => table::layout_table(self, node_id, containing_block, metrics),
+            FlowKind::Table => {
+                self.calculate_block_width(node_id, containing_block);
+                self.calculate_block_position(node_id, containing_block);
+                table::layout_table(self, node_id, containing_block, metrics);
+                None
+            }
             FlowKind::Block => {
+                self.calculate_block_width(node_id, containing_block);
+                self.calculate_block_position(node_id, containing_block);
                 self.layout_block_children(node_id, metrics);
                 if let Some(layout) = self.layouts.get_mut(&node_id) {
                     layout.calculate_block_height();
+                    Some(layout.dimensions)
+                } else {
+                    None
                 }
             }
-            FlowKind::Inline => self.layout_inline(node_id, metrics),
+            FlowKind::InlineBlock => {
+                self.calculate_block_width(node_id, containing_block);
+                self.calculate_block_position(node_id, containing_block);
+                self.layout_block_children(node_id, metrics);
+                if let Some(layout) = self.layouts.get_mut(&node_id) {
+                    layout.calculate_block_height();
+                    layout.dimensions.full = layout.dimensions.content;
+                    Some(layout.dimensions)
+                } else {
+                    None
+                }
+            }
+            FlowKind::Inline => {
+                self.calculate_block_width(node_id, containing_block);
+                self.calculate_block_position(node_id, containing_block);
+                self.layout_inline(node_id, metrics)
+            }
+        }
+    }
+
+    fn calculate_block_width(&mut self, node_id: NodeId, containing_block: Dimensions) {
+        let element_lengths = if let Some(layout) = self.layouts.get(&node_id) {
+            ElementLengths::get(layout.style(), containing_block.full.width)
+        } else {
+            return;
+        };
+        let mut margin_left = element_lengths.margin_left;
+        let mut margin_right = element_lengths.margin_right;
+
+        let mut width = element_lengths.width;
+        let total_width = element_lengths.total_width();
+
+        if width != Auto && total_width > containing_block.full.width {
+            if margin_left == Auto {
+                margin_left = Length(0.0);
+            }
+            if margin_right == Auto {
+                margin_right = Length(0.0);
+            }
+        }
+
+        let underflow = containing_block.full.width - total_width;
+        match (width == Auto, margin_left == Auto, margin_right == Auto) {
+            (false, false, false) => {
+                margin_right = Length(margin_right.to_px() + underflow);
+            }
+            (false, false, true) => margin_right = Length(underflow),
+            (false, true, false) => margin_left = Length(underflow),
+            (false, true, true) => {
+                margin_left = Length(underflow / 2.0);
+                margin_right = Length(underflow / 2.0);
+            }
+            (true, _, _) => {
+                if margin_left == Auto {
+                    margin_left = Length(0.0);
+                }
+                if margin_right == Auto {
+                    margin_right = Length(0.0);
+                }
+                width = if underflow >= 0.0 {
+                    Length(underflow)
+                } else {
+                    Length(0.0)
+                };
+            }
+        }
+        if let Some(layout) = self.layouts.get_mut(&node_id) {
+            let d = &mut layout.dimensions;
+            d.full.width = width.to_px();
+            d.padding.left = element_lengths.padding_left.to_px();
+            d.padding.right = element_lengths.padding_right.to_px();
+            d.border.left = element_lengths.border_left.to_px();
+            d.border.right = element_lengths.border_right.to_px();
+            d.margin.left = margin_left.to_px();
+            d.margin.right = margin_right.to_px();
+        }
+    }
+
+    fn calculate_block_position(&mut self, node_id: NodeId, containing_block: Dimensions) {
+        if let Some(layout) = self.layouts.get_mut(&node_id) {
+            layout.calculate_block_position(containing_block);
         }
     }
 
@@ -116,51 +203,113 @@ impl PageLayout {
         self.rtree = RTree::bulk_load(areas);
     }
 
-    fn layout_inline(&mut self, node_id: NodeId, metrics: &dyn FontMetrics) {
-        let (origin, children) = if let Some(layout) = self.layouts.get(&node_id) {
-            (layout.dimensions.content, layout.children.clone())
-        } else {
-            return;
+    fn layout_inline(&mut self, node_id: NodeId, metrics: &dyn FontMetrics) -> Option<Dimensions> {
+        let layout = self.layouts.get(&node_id)?;
+        let (origin, children) = {
+            if !layout.fragments.is_empty() {
+                return None;
+            }
+            (layout.dimensions, layout.children.clone())
         };
-        let mut flow = InlineFlow::new(origin.x, origin.y, origin.width, metrics, &self.layouts);
+        let content = origin.full;
+        let mut flow = InlineFlow::new(content.x, content.y, content.width, metrics, &self.layouts);
         for id in &children {
             if let Some(child) = self.layouts.get(id) {
                 flow.add_box(child);
             }
         }
-        flow.finish();
+        let dimensions = flow.finish();
         let fragments = flow.fragments;
         let height = flow.height;
         if let Some(layout) = self.layouts.get_mut(&node_id) {
             layout.fragments = fragments;
-            layout.dimensions.content.height = height;
+            layout.dimensions.full.height = height;
         }
+        Some(dimensions)
     }
 
-    fn layout_block_children(&mut self, node_id: NodeId, metrics: &dyn FontMetrics) {
-        let self_dims = match self.layouts.get(&node_id) {
-            Some(layout) => layout.dimensions,
+    fn layout_block_children(&mut self, id: NodeId, metrics: &dyn FontMetrics) {
+        let (self_dims, children) = match self.layouts.get(&id) {
+            Some(layout) => (layout.dimensions, layout.children.clone()),
             None => return,
         };
-        let children = self
-            .layouts
-            .get(&node_id)
-            .map(|layout| layout.children.clone())
-            .unwrap_or_default();
-        let mut content_height: f32 = 0.0;
+        let mut content_width = 0.0f32;
+        let mut content_height = 0.0f32;
         for child in children {
-            self.layout_tree(
+            if let Some(child_dimensions) = self.layout_tree(
                 child,
                 self_dims_with_height(self_dims, content_height),
                 metrics,
-            );
+            ) {
+                content_width = content_width.max(child_dimensions.content.width);
+            }
             if let Some(child_layout) = self.layouts.get(&child) {
                 content_height += child_layout.dimensions.margin_box().height;
             }
         }
-        if let Some(layout) = self.layouts.get_mut(&node_id) {
+        if let Some(layout) = self.layouts.get_mut(&id) {
+            layout.dimensions.full.height = content_height;
             layout.dimensions.content.height = content_height;
+            layout.dimensions.content.width = content_width;
         }
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+struct ElementLengths {
+    width: LengthOrAuto,
+
+    margin_left: LengthOrAuto,
+    margin_right: LengthOrAuto,
+
+    border_left: LengthOrAuto,
+    border_right: LengthOrAuto,
+
+    padding_left: LengthOrAuto,
+    padding_right: LengthOrAuto,
+}
+
+impl ElementLengths {
+    fn get(style: Option<&StyledNode>, cb_width: f32) -> Self {
+        let zero = Length(0.0);
+        let width = style
+            .map(|style| resolve_width(style, cb_width))
+            .unwrap_or(Auto);
+        Self {
+            width,
+
+            margin_left: lookup_len(style, &["margin-left", "margin"], &zero),
+            margin_right: lookup_len(style, &["margin-right", "margin"], &zero),
+
+            border_left: lookup_len(
+                style,
+                &["border-left-width", "border-width", "border"],
+                &zero,
+            ),
+            border_right: lookup_len(
+                style,
+                &["border-right-width", "border-width", "border"],
+                &zero,
+            ),
+
+            padding_left: lookup_len(style, &["padding-left", "padding"], &zero),
+            padding_right: lookup_len(style, &["padding-right", "padding"], &zero),
+        }
+    }
+
+    fn total_width(&self) -> f32 {
+        [
+            &self.width,
+            &self.margin_left,
+            &self.margin_right,
+            &self.border_left,
+            &self.border_right,
+            &self.padding_left,
+            &self.padding_right,
+        ]
+        .iter()
+        .map(|v| v.to_px())
+        .sum()
     }
 }
 
@@ -181,12 +330,14 @@ enum FlowKind {
     Table,
     Block,
     Inline,
+    InlineBlock,
 }
 
 impl LayoutBox {
     pub fn styled_node(&self) -> Option<&StyledNode> {
         match &self.box_type {
             BoxType::Block(node)
+            | BoxType::InlineBlock(node)
             | BoxType::Inline(node)
             | BoxType::Table(node)
             | BoxType::TableCaption(node)
@@ -200,11 +351,15 @@ impl LayoutBox {
     }
 
     pub fn tag_name(&self) -> Option<&str> {
-        self.box_type.tag_name()
+        self.box_type.get_tag_name()
     }
 
     pub fn get_attribute(&self, attr: &str) -> Option<&str> {
         self.box_type.get_attribute(attr)
+    }
+
+    pub fn get_text(&self) -> Option<&str> {
+        self.box_type.get_text()
     }
 
     fn new(level: i32, box_type: BoxType) -> Self {
@@ -239,93 +394,6 @@ impl LayoutBox {
         layouts.get_mut(id).unwrap()
     }
 
-    fn calculate_block_width(&mut self, containing_block: Dimensions) {
-        let style = self.style();
-        let zero = LengthOrAuto::Length(0.0);
-
-        let mut width = style
-            .map(|s| resolve_width(s, containing_block.content.width))
-            .unwrap_or(Auto);
-
-        let margin_left = lookup_len(style, &["margin-left", "margin"], &zero);
-        let margin_right = lookup_len(style, &["margin-right", "margin"], &zero);
-        let border_left = lookup_len(
-            style,
-            &["border-left-width", "border-width", "border"],
-            &zero,
-        );
-        let border_right = lookup_len(
-            style,
-            &["border-right-width", "border-width", "border"],
-            &zero,
-        );
-        let padding_left = lookup_len(style, &["padding-left", "padding"], &zero);
-        let padding_right = lookup_len(style, &["padding-right", "padding"], &zero);
-
-        let total: f32 = [
-            &margin_left,
-            &margin_right,
-            &border_left,
-            &border_right,
-            &padding_left,
-            &padding_right,
-            &width,
-        ]
-        .iter()
-        .map(|v| v.to_px())
-        .sum();
-
-        let mut margin_left = margin_left;
-        let mut margin_right = margin_right;
-
-        if width != Auto && total > containing_block.content.width {
-            if margin_left == LengthOrAuto::Auto {
-                margin_left = LengthOrAuto::Length(0.0);
-            }
-            if margin_right == Auto {
-                margin_right = LengthOrAuto::Length(0.0);
-            }
-        }
-
-        let underflow = containing_block.content.width - total;
-        match (
-            width == LengthOrAuto::Auto,
-            margin_left == LengthOrAuto::Auto,
-            margin_right == LengthOrAuto::Auto,
-        ) {
-            (false, false, false) => {
-                margin_right = LengthOrAuto::Length(margin_right.to_px() + underflow);
-            }
-            (false, false, true) => margin_right = LengthOrAuto::Length(underflow),
-            (false, true, false) => margin_left = Length(underflow),
-            (false, true, true) => {
-                margin_left = Length(underflow / 2.0);
-                margin_right = Length(underflow / 2.0);
-            }
-            (true, _, _) => {
-                if margin_left == Auto {
-                    margin_left = Length(0.0);
-                }
-                if margin_right == Auto {
-                    margin_right = Length(0.0);
-                }
-                width = if underflow >= 0.0 {
-                    Length(underflow)
-                } else {
-                    Length(0.0)
-                };
-            }
-        }
-        let d = &mut self.dimensions;
-        d.content.width = width.to_px();
-        d.padding.left = padding_left.to_px();
-        d.padding.right = padding_right.to_px();
-        d.border.left = border_left.to_px();
-        d.border.right = border_right.to_px();
-        d.margin.left = margin_left.to_px();
-        d.margin.right = margin_right.to_px();
-    }
-
     fn calculate_block_position(&mut self, containing_block: Dimensions) {
         let style = self.style();
         let zero = Length(0.0);
@@ -349,9 +417,9 @@ impl LayoutBox {
         let padding_top = lookup_len(style, &["padding-top", "padding"], &zero).to_px();
         let padding_bottom = lookup_len(style, &["padding-bottom", "padding"], &zero).to_px();
 
-        let content_x = containing_block.content.x + d.margin.left + d.border.left + d.padding.left;
-        let content_y = containing_block.content.height
-            + containing_block.content.y
+        let content_x = containing_block.full.x + d.margin.left + d.border.left + d.padding.left;
+        let content_y = containing_block.full.height
+            + containing_block.full.y
             + margin_top
             + border_top
             + padding_top;
@@ -365,13 +433,16 @@ impl LayoutBox {
         d.padding.top = padding_top;
         d.padding.bottom = padding_bottom;
 
+        d.full.x = content_x;
+        d.full.y = content_y;
+
         d.content.x = content_x;
         d.content.y = content_y;
     }
 
     fn calculate_block_height(&mut self) {
         if let Some(h) = self.style().and_then(|s| length_px(s, "height")) {
-            self.dimensions.content.height = h;
+            self.dimensions.full.height = h;
         }
     }
 
@@ -393,19 +464,22 @@ fn resolve_width(style: &StyledNode, cb_width: f32) -> LengthOrAuto {
 }
 
 fn self_dims_with_height(mut d: Dimensions, height: f32) -> Dimensions {
-    d.content.height = height;
+    d.full.height = height;
     d
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum LengthOrAuto {
     Length(f32),
+    #[default]
     Auto,
 }
 
 pub use box_type::BoxType;
 pub use node::NodeId;
 
+use crate::layout::inline_style::InlineStyle;
+use crate::layout::rectangle::Rectangle;
 use LengthOrAuto::{Auto, Length};
 use common::point::Point;
 use node::NodeIdGen;
@@ -431,8 +505,8 @@ fn lookup_len(style: Option<&StyledNode>, names: &[&str], default: &LengthOrAuto
     let Some(style) = style else { return *default };
     for name in names {
         match style.value(name) {
-            Some(crate::css::Value::Keyword(k)) if k == "auto" => return Auto,
-            Some(v @ crate::css::Value::Length(..)) => return Length(v.to_px()),
+            Some(Value::Keyword(k)) if k == "auto" => return Auto,
+            Some(v @ Value::Length(..)) => return Length(v.to_px()),
             _ => {}
         }
     }
@@ -447,48 +521,6 @@ fn lookup_len(style: Option<&StyledNode>, names: &[&str], default: &LengthOrAuto
 
 const DEFAULT_FONT_SIZE: f32 = 16.0;
 
-/// The visual style of a run of inline text, pulled_off a styled node.
-#[derive(Clone, Copy)]
-struct InlineStyle {
-    size: f32,
-    face: FontFace,
-    color: Color,
-}
-
-impl InlineStyle {
-    fn from_node(node: &StyledNode) -> Self {
-        let size = node
-            .value("font-size")
-            .map(|v| v.to_px())
-            .filter(|&px| px > 0.0)
-            .unwrap_or(DEFAULT_FONT_SIZE);
-
-        let bold = match node.value("font-weight") {
-            Some(Value::Keyword(k)) => k == "bold" || k == "bolder",
-            Some(v @ Value::Length(..)) => v.to_px() >= 600.0,
-            _ => false,
-        };
-        let italic = matches!(
-            node.value("font-style").as_ref().and_then(Value::keyword),
-            Some("italic") | Some("oblique")
-        );
-        let monospace = node
-            .value("font-family")
-            .and_then(|v| v.keyword().map(str::to_string))
-            .map(|f| f.contains("mono"))
-            .unwrap_or_default();
-        let color = match node.value("color") {
-            Some(Value::ColorValue(c)) => c,
-            _ => Color::BLACK,
-        };
-        Self {
-            size,
-            face: FontFace::from_flags(monospace, bold, italic),
-            color,
-        }
-    }
-}
-
 /// A fragment still on the line being build; the baseline is assigned once we
 /// know the line's tallest glyph
 struct PendingFragment {
@@ -499,11 +531,14 @@ struct PendingFragment {
 
 /// Flows inline content into wrapped lines, accumulation [`InlineFragment`]s.
 struct InlineFlow<'m> {
+    /// original coordinates
+    x: f32,
+    y: f32,
+
+    /// fit in containing block
     layouts: &'m HashMap<NodeId, LayoutBox>,
     metrics: &'m dyn FontMetrics,
-    line_start_x: f32,
-    origin_y: f32,
-    avail: f32,
+    available_width: f32,
     cursor_x: f32,
     line_top: f32,
     /// Fragments on the line currently being build (baseline filled in by `break_line`).
@@ -518,23 +553,25 @@ impl<'m> InlineFlow<'m> {
     fn new(
         x: f32,
         y: f32,
-        avail: f32,
+        available_width: f32,
         metrics: &'m dyn FontMetrics,
         layouts: &'m HashMap<NodeId, LayoutBox>,
     ) -> Self {
         Self {
+            x,
+            y,
+
             layouts,
             metrics,
-            line_start_x: x,
-            origin_y: y,
-            avail,
+            available_width,
+
             cursor_x: x,
             line_top: y,
             current_line: vec![],
             fragments: vec![],
             pending_space: false,
+            max_x: 0.0,
             height: 0.0,
-            max_x: x,
         }
     }
 
@@ -544,21 +581,34 @@ impl<'m> InlineFlow<'m> {
                 self.add_text(text, InlineStyle::from_node(node));
                 return;
             }
-            if node.node.tag_name() == Some("br") {
+            if node.node.is_br() {
                 self.break_line();
                 return;
             }
         }
         // Horizontal margins of inline elements take part in the line box
         let style = b.styled_node();
-        let zero = Length(0.0);
-        self.cursor_x += lookup_len(style, &["margin-left", "margin"], &zero).to_px();
+        self.add_left_margin(style);
         for child in &b.children {
             if let Some(child) = self.layouts.get(child) {
                 self.add_box(child);
             }
         }
-        self.cursor_x += lookup_len(style, &["margin-right", "margin"], &zero).to_px();
+        self.add_right_margin(style);
+    }
+
+    fn add_left_margin(&mut self, style: Option<&StyledNode>) {
+        self.add_margin(style, &["margin-left", "margin"]);
+    }
+
+    fn add_right_margin(&mut self, style: Option<&StyledNode>) {
+        self.add_margin(style, &["margin-right", "margin"]);
+    }
+
+    fn add_margin(&mut self, style: Option<&StyledNode>, names: &[&str]) {
+        let zero = Length(0.0);
+        let len = lookup_len(style, names, &zero).to_px();
+        self.cursor_x += len;
     }
 
     fn add_text(&mut self, text: &str, style: InlineStyle) {
@@ -600,7 +650,8 @@ impl<'m> InlineFlow<'m> {
             0.0
         };
 
-        let overflows = self.cursor_x + space_w + word_w > self.line_start_x + self.avail;
+        let overflows = self.cursor_x + space_w + word_w > self.x + self.available_width;
+        let m = self.metrics.line_metrics(style.size, style.face);
         if overflows && !at_line_start {
             self.break_line();
         } else {
@@ -608,7 +659,6 @@ impl<'m> InlineFlow<'m> {
         }
         self.pending_space = false;
 
-        let m = self.metrics.line_metrics(style.size, style.face);
         self.current_line.push(PendingFragment {
             frag: InlineFragment {
                 text: word.to_string(),
@@ -629,6 +679,20 @@ impl<'m> InlineFlow<'m> {
     /// End the current line: align everyone to the tallest baseline, commit the
     /// fragments, and drop down to the next line.
     fn break_line(&mut self) {
+        let (max_ascent, line_height) = self.get_max_ascent_and_line_height();
+        let baseline = self.line_top + max_ascent;
+
+        for mut pf in self.current_line.drain(..) {
+            pf.frag.baseline = baseline;
+            self.fragments.push(pf.frag);
+        }
+        self.line_top += line_height;
+        self.cursor_x = self.x;
+        self.pending_space = false;
+        self.height = self.line_top - self.y;
+    }
+
+    fn get_max_ascent_and_line_height(&self) -> (f32, f32) {
         let (max_ascent, line_height) = self
             .current_line
             .iter()
@@ -638,26 +702,24 @@ impl<'m> InlineFlow<'m> {
         // An empty line (e.g. a leading <br>) still advances by a default height.
         let line_height = if self.current_line.is_empty() {
             self.metrics
+                // TODO: replace with current font size?
                 .line_metrics(DEFAULT_FONT_SIZE, FontFace::Regular)
                 .line_height
         } else {
             line_height
         };
-        let baseline = self.line_top + max_ascent;
-
-        for mut pf in self.current_line.drain(..) {
-            pf.frag.baseline = baseline;
-            self.fragments.push(pf.frag);
-        }
-        self.line_top += line_height;
-        self.cursor_x = self.line_start_x;
-        self.pending_space = false;
-        self.height = self.line_top - self.origin_y;
+        (max_ascent, line_height)
     }
 
-    fn finish(&mut self) {
+    fn finish(&mut self) -> Dimensions {
         if !self.current_line.is_empty() {
             self.break_line();
+        }
+        let content = Rectangle::new(self.x, self.y, self.max_x, self.line_top);
+        Dimensions {
+            full: content,
+            content,
+            ..Default::default()
         }
     }
 }
@@ -690,6 +752,7 @@ fn build_layout_tree(
 fn box_type_for(node: StyledNode) -> BoxType {
     match effective_display(&node) {
         Display::Inline => BoxType::Inline(node),
+        Display::InlineBlock => BoxType::InlineBlock(node),
         Display::Table => BoxType::Table(node),
         Display::TableRow => BoxType::TableRow(node),
         Display::TableCell => BoxType::TableCell(node),
@@ -726,6 +789,7 @@ fn print_box(layouts: &HashMap<NodeId, LayoutBox>, id: NodeId, depth: usize, out
     let label = match &b.box_type {
         BoxType::Block(n) => format!("block <{}>", n.node.tag_name().unwrap_or("?")),
         BoxType::Inline(n) => format!("inline <{}>", n.node.tag_name().unwrap_or("#text")),
+        BoxType::InlineBlock(n) => format!("inline block <{}>", n.node.tag_name().unwrap_or("?")),
         BoxType::Table(n) => format!("table <{}>", n.node.tag_name().unwrap_or("?")),
         BoxType::TableCaption(n) => {
             format!("table-caption <{}>", n.node.tag_name().unwrap_or("?"))
@@ -743,7 +807,7 @@ fn print_box(layouts: &HashMap<NodeId, LayoutBox>, id: NodeId, depth: usize, out
         }
         BoxType::Anonymous => "anonymous".to_owned(),
     };
-    let c = b.dimensions.content;
+    let c = b.dimensions.full;
     out.push_str(&format!(
         "{indent}{label} @ ({:.0},{:.0}) {:.0}x{:.0}\n",
         c.x, c.y, c.width, c.height
@@ -779,7 +843,7 @@ mod tests {
 
     fn page_layout(styled: StyledNode, width: f32) -> PageLayout {
         let viewport = Dimensions {
-            content: Rectangle {
+            full: Rectangle {
                 x: 0.0,
                 y: 0.0,
                 width,

@@ -1,5 +1,4 @@
 /* Carbon's user-agent stylesheets: the defaults that makes plain HTML readable. */
-
 html,
 body,
 div,
@@ -210,4 +209,5 @@ th {
 button {
   display: inline-block;
   background: #e6e6e6;
+  border-color: black;
 }

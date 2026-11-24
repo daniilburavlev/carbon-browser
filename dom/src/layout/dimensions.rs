@@ -3,6 +3,7 @@ use crate::layout::{edge_sizes::EdgeSizes, rectangle::Rectangle};
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Dimensions {
     pub content: Rectangle,
+    pub full: Rectangle,
     pub padding: EdgeSizes,
     pub border: EdgeSizes,
     pub margin: EdgeSizes,
@@ -11,7 +12,7 @@ pub struct Dimensions {
 impl Dimensions {
     pub fn viewport(width: f32, height: f32) -> Self {
         Self {
-            content: Rectangle {
+            full: Rectangle {
                 x: 0f32,
                 y: 0f32,
                 width,
@@ -22,7 +23,7 @@ impl Dimensions {
     }
 
     pub fn padding_box(self) -> Rectangle {
-        self.content.expanded_by(self.padding)
+        self.full.expanded_by(self.padding)
     }
 
     pub fn border_box(self) -> Rectangle {

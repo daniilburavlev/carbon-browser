@@ -63,15 +63,15 @@ pub enum Node {
 }
 
 impl Node {
-    pub fn element(data: ElementData, children: Vec<Self>) -> Self {
+    pub fn new_element(data: ElementData, children: Vec<Self>) -> Self {
         Self::Element { data, children }
     }
 
-    pub fn text(text: impl ToString) -> Self {
+    pub fn new_text(text: impl ToString) -> Self {
         Self::Text(text.to_string())
     }
 
-    pub fn comment(comment: impl ToString) -> Self {
+    pub fn new_comment(comment: impl ToString) -> Self {
         Self::Comment(comment.to_string())
     }
 
@@ -83,10 +83,22 @@ impl Node {
         }
     }
 
+    pub fn is_br(&self) -> bool {
+        self.tag_name() == Some("br")
+    }
+
     pub fn get_attribute(&self, attr: &str) -> Option<&str> {
         match self {
             Self::Element { data, .. } => data.get_attribute(attr),
             _ => None,
+        }
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        if let Self::Text(text) = self {
+            Some(text.as_str())
+        } else {
+            None
         }
     }
 
