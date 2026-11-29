@@ -18,7 +18,7 @@ impl TreeBuilder {
     pub(crate) fn new() -> Self {
         Self {
             instruction: DEFAULT_INSTRUCTION.to_string(),
-            stack: vec![Node::element(ElementData::empty("html"), vec![])],
+            stack: vec![Node::new_element(ElementData::empty("html"), vec![])],
         }
     }
 

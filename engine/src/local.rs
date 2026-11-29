@@ -27,7 +27,7 @@ fn run_engine_with_html_css(html: &str, sheet: &str) -> anyhow::Result<()> {
 
     let styled = StyledNode::style_tree(html, css);
     let viewport = Dimensions {
-        content: Rectangle {
+        full: Rectangle {
             x: 0.0,
             y: 0.0,
             width: 800.0,

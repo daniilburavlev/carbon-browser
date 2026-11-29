@@ -51,7 +51,7 @@ fn hackernews_fragments() -> Vec<InlineFragment> {
 
 fn viewport() -> Dimensions {
     Dimensions {
-        content: Rectangle {
+        full: Rectangle {
             x: 0.0,
             y: 0.0,
             width: 1280.0,
@@ -168,15 +168,23 @@ fn button_click() {
     let sheet = Stylesheet::document_stylesheet(&dom);
     let styled = StyledNode::style_tree(dom, sheet);
     let pl = PageLayout::new(styled, viewport(), &TestFonts);
-    for layout in pl.layouts() {
-        if let Some(tag) = layout.tag_name()
-            && tag == "button"
-        {
-            println!("{:#?}", layout);
-        } else if let Some(tag) = layout.tag_name()
-            && tag == "div"
-        {
-            println!("{:#?}", layout);
-        }
-    }
+    let button = pl
+        .find_by_position(Point::new(9.0, 28.0), 1.0)
+        .expect("get button");
+    assert_eq!(
+        button.box_type.get_tag_name().expect("get button tag"),
+        "button"
+    )
+}
+
+#[test]
+fn check_calculated_widths() {
+    let html = r#"
+    <div>Lorem ipsum dolor sit amet, consectetur adipiscing elit</div>
+    <div>Lorem ipsum dolor sit amet, consectetur adipiscing elit</div>
+    "#;
+    let dom = Html::parse(html);
+    let sheet = Stylesheet::document_stylesheet(&dom);
+    let styled = StyledNode::style_tree(dom, sheet);
+    let pl = PageLayout::new(styled, viewport(), &TestFonts);
 }

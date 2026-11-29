@@ -53,7 +53,7 @@ pub(super) fn layout_table(
         distribute_deficit(&mut minimum[start..end], min_content);
     }
 
-    let available = containing_block.content.width;
+    let available = containing_block.full.width;
     let specified = page
         .get(node_id)
         .and_then(|table| table.style())
@@ -72,7 +72,7 @@ pub(super) fn layout_table(
     };
 
     let (table_x, table_y) = match page.get(node_id) {
-        Some(table) => (table.dimensions.content.x, table.dimensions.content.y),
+        Some(table) => (table.dimensions.full.x, table.dimensions.full.y),
         None => return,
     };
     let columns = assign_columns(&preferred, &minimum, table_width);
@@ -117,7 +117,7 @@ pub(super) fn layout_table(
                     + d.border.bottom
                     + d.padding.top
                     + d.padding.bottom;
-                cell_box.dimensions.content.height = (row_height - chrome).max(0.0);
+                cell_box.dimensions.full.height = (row_height - chrome).max(0.0);
             }
         }
         if let Some(group) = row.group {
@@ -125,7 +125,7 @@ pub(super) fn layout_table(
             group_bottom[group] = group_bottom[group].max(cursor_y + row_height);
         }
         if let Some(row_box) = page.layouts.get_mut(&row.id) {
-            row_box.dimensions.content = Rectangle {
+            row_box.dimensions.full = Rectangle {
                 x: table_x,
                 y: cursor_y,
                 width: table_width,
@@ -140,7 +140,7 @@ pub(super) fn layout_table(
         if top <= bottom
             && let Some(group_box) = page.layouts.get_mut(&group)
         {
-            group_box.dimensions.content = Rectangle {
+            group_box.dimensions.full = Rectangle {
                 x: table_x,
                 y: top,
                 width: table_width,
@@ -150,8 +150,8 @@ pub(super) fn layout_table(
     }
 
     if let Some(table) = page.layouts.get_mut(&node_id) {
-        table.dimensions.content.width = table_width;
-        table.dimensions.content.height = cursor_y - table_y;
+        table.dimensions.full.width = table_width;
+        table.dimensions.full.height = cursor_y - table_y;
     }
 }
 
@@ -300,7 +300,7 @@ fn flow_width(page: &PageLayout, cell: NodeId, metrics: &dyn FontMetrics, avail:
     let Some(cell_box) = page.get(cell) else {
         return 0.0;
     };
-    let origin = cell_box.dimensions.content;
+    let origin = cell_box.dimensions.full;
     let mut flow = InlineFlow::new(origin.x, origin.y, avail, metrics, &page.layouts);
     for id in &cell_box.children {
         if let Some(child) = page.layouts.get(id) {
@@ -308,7 +308,7 @@ fn flow_width(page: &PageLayout, cell: NodeId, metrics: &dyn FontMetrics, avail:
         }
     }
     flow.finish();
-    (flow.max_x - flow.line_start_x).max(0.0)
+    (flow.max_x - flow.x).max(0.0)
 }
 
 fn assign_columns(preferred: &[f32], minimum: &[f32], table_width: f32) -> Vec<f32> {
@@ -348,7 +348,7 @@ fn assign_columns(preferred: &[f32], minimum: &[f32], table_width: f32) -> Vec<f
 
 fn block_at(x: f32, y: f32, width: f32) -> Dimensions {
     Dimensions {
-        content: Rectangle {
+        full: Rectangle {
             x,
             y,
             width,
@@ -390,7 +390,7 @@ mod tests {
         let sheet = Stylesheet::parse(css);
         let styled = StyledNode::style_tree(dom, sheet);
         let viewport = Dimensions {
-            content: Rectangle {
+            full: Rectangle {
                 x: 0.0,
                 y: 0.0,
                 width,
@@ -403,7 +403,7 @@ mod tests {
 
     fn find_all(page: &PageLayout, id: NodeId, tag: &str, out: &mut Vec<NodeId>) {
         if let Some(box_) = page.get(id) {
-            if box_.box_type.tag_name() == Some(tag) {
+            if box_.box_type.get_tag_name() == Some(tag) {
                 out.push(id);
             }
             for &child in &box_.children {
@@ -419,7 +419,7 @@ mod tests {
     }
 
     fn content(page: &PageLayout, id: NodeId) -> Rectangle {
-        page.get(id).expect("box exists").dimensions.content
+        page.get(id).expect("box exists").dimensions.full
     }
 
     fn assert_eq_approx(actual: f32, expected: f32) {
