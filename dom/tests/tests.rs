@@ -1,5 +1,6 @@
 use common::point::Point;
 use dom::css::{Color, Value};
+use dom::layout::LayoutBox;
 use dom::style::find_tag;
 use dom::{
     css::Stylesheet,
@@ -9,8 +10,10 @@ use dom::{
     text::{FontMetrics, InlineFragment, LineMetrics},
 };
 
-const HACKERNEWS_PAGE: &str = include_str!("../../example/hackernews.html");
-const LINK_PAGE: &str = include_str!("../../example/link.html");
+const EPSILON: f32 = 1e-10;
+const DEFAULT_WIDTH: f32 = 1280.0f32;
+
+const HACKERNEWS_PAGE: &str = include_str!("../../example/html/hackernews.html");
 
 struct TestFonts;
 
@@ -54,11 +57,21 @@ fn viewport() -> Dimensions {
         full: Rectangle {
             x: 0.0,
             y: 0.0,
-            width: 1280.0,
+            width: DEFAULT_WIDTH,
             height: 0.0,
         },
         ..Default::default()
     }
+}
+
+fn find_page_layout_tags<'a>(page_layout: &'a PageLayout, tag: &str) -> Vec<&'a LayoutBox> {
+    let mut layouts = vec![];
+    for layout in page_layout.layouts() {
+        if layout.tag_name() == Some(tag) {
+            layouts.push(layout);
+        }
+    }
+    layouts
 }
 
 #[test]
@@ -86,9 +99,19 @@ fn hackernews_inline_text_keeps_single_spaces() {
     );
 }
 
+fn float_equal(a: f32, b: f32, message: &str) {
+    assert!((a - b).abs() < EPSILON, "{}", message);
+}
+
 #[test]
 fn default_links_stylesheet() {
-    let dom = Html::parse(LINK_PAGE);
+    let dom = Html::parse(
+        r#"
+    <div>
+        <a href="https://example.com">Example</a>
+    </div>
+    "#,
+    );
     let sheet = Stylesheet::document_stylesheet(&dom);
     let styled = StyledNode::style_tree(dom, sheet);
     let a = find_tag(&styled, "a").unwrap();
@@ -187,4 +210,21 @@ fn check_calculated_widths() {
     let sheet = Stylesheet::document_stylesheet(&dom);
     let styled = StyledNode::style_tree(dom, sheet);
     let pl = PageLayout::new(styled, viewport(), &TestFonts);
+    for element in find_page_layout_tags(&pl, "div") {
+        float_equal(
+            element.dimensions.content.width,
+            440f32,
+            "calculated content width invalid",
+        );
+        float_equal(
+            element.dimensions.full.width,
+            DEFAULT_WIDTH,
+            "calculated content width invalid",
+        );
+        float_equal(
+            element.dimensions.content.height,
+            19.2,
+            "calculated content height invalid",
+        );
+    }
 }
