@@ -9,7 +9,7 @@ fn bench_parsing_google_styled_node(c: &mut Criterion) {
     });
 }
 
-const GOOGLE: &str = include_str!("../../example/google.html");
+const GOOGLE: &str = include_str!("../../example/html/google.html");
 
 fn parse_google_styled() {
     let dom = Html::parse(GOOGLE);

@@ -547,6 +547,7 @@ struct InlineFlow<'m> {
     pending_space: bool,
     height: f32,
     max_x: f32,
+    size: f32,
 }
 
 impl<'m> InlineFlow<'m> {
@@ -572,6 +573,7 @@ impl<'m> InlineFlow<'m> {
             pending_space: false,
             max_x: 0.0,
             height: 0.0,
+            size: DEFAULT_FONT_SIZE,
         }
     }
 
@@ -652,6 +654,7 @@ impl<'m> InlineFlow<'m> {
 
         let overflows = self.cursor_x + space_w + word_w > self.x + self.available_width;
         let m = self.metrics.line_metrics(style.size, style.face);
+        self.size = style.size;
         if overflows && !at_line_start {
             self.break_line();
         } else {
@@ -702,8 +705,7 @@ impl<'m> InlineFlow<'m> {
         // An empty line (e.g. a leading <br>) still advances by a default height.
         let line_height = if self.current_line.is_empty() {
             self.metrics
-                // TODO: replace with current font size?
-                .line_metrics(DEFAULT_FONT_SIZE, FontFace::Regular)
+                .line_metrics(self.size, FontFace::Regular)
                 .line_height
         } else {
             line_height
