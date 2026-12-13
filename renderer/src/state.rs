@@ -1,11 +1,11 @@
+use crate::camera::Globals;
+use crate::pipeline::create_rect_pipeline;
+use crate::rect::{QUAD_INDICES, Rect};
 use std::sync::Arc;
-
-use crate::rect::Rect;
-use wgpu::util::DeviceExt;
+use wgpu::util::{DeviceExt, RenderEncoder};
 use winit::{keyboard::KeyCode, window::Window};
 
-const QUAD_VERTICES: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
-const QUAD_INDICES: [u16; 6] = [0, 1, 2, 0, 2, 3];
+pub(crate) const LINE_HEIGHT: f32 = 40.0;
 
 pub(crate) struct State {
     surface: wgpu::Surface<'static>,
@@ -15,10 +15,15 @@ pub(crate) struct State {
     is_surface_configured: bool,
     window: Arc<Window>,
     render_pipeline: wgpu::RenderPipeline,
-    rect_buffer: wgpu::Buffer,
     camera_buffer: wgpu::Buffer,
-    camera_layout: wgpu::BindGroupLayout,
-    rects: Vec<Rect>,
+    camera_bind_group: wgpu::BindGroup,
+    quad_index_buffer: wgpu::Buffer,
+    rect_buffer: wgpu::Buffer,
+    rect_capacity: u32,
+    num_rects: u32,
+    scale: f32,
+    content_height: f32,
+    scroll_y: f32,
 }
 
 impl State {
@@ -55,15 +60,6 @@ impl State {
             })
             .await?;
 
-        let instance_layout = wgpu::VertexBufferLayout {
-            array_stride: size_of::<Rect>() as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4],
-        };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-
-        })
-
         let surface_caps = surface.get_capabilities(&adapter);
 
         let surface_format = surface_caps
@@ -85,6 +81,38 @@ impl State {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
 
+        let (camera_layout, render_pipeline) = create_rect_pipeline(&device, surface_format);
+
+        let scale = 1.0_f32;
+        let globals = Globals::new(size.width as f32, size.height as f32, scale, [0.0, 0.0]);
+        let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("camera_buffer"),
+            contents: bytemuck::bytes_of(&globals),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("camera_bind"),
+            layout: &camera_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            }],
+        });
+
+        let quad_index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("quad_indices"),
+            contents: bytemuck::cast_slice(QUAD_INDICES),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        let (rects, content_height) = Self::demo_content();
+        let rect_capacity = rects.len() as u32;
+        let rect_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("rect_instances"),
+            contents: bytemuck::cast_slice(&rects),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+
         Ok(Self {
             surface,
             device,
@@ -93,10 +121,15 @@ impl State {
             is_surface_configured: false,
             window,
             render_pipeline,
-            rect_buffer,
             camera_buffer,
-            camera_layout,
-            rects,
+            camera_bind_group,
+            quad_index_buffer,
+            rect_buffer,
+            rect_capacity,
+            num_rects: rects.len() as u32,
+            scale,
+            content_height,
+            scroll_y: 0.0,
         })
     }
 
@@ -106,7 +139,39 @@ impl State {
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
             self.is_surface_configured = true;
+            self.clamp_scroll();
         }
+    }
+
+    pub fn set_rects(&mut self, rects: &[Rect], content_height: f32) {
+        self.content_height = content_height;
+        self.num_rects = rects.len() as u32;
+        let bytes = bytemuck::cast_slice(rects);
+        if self.num_rects <= self.rect_capacity {
+            self.queue.write_buffer(&self.rect_buffer, 0, bytes);
+        } else {
+            self.rect_buffer.destroy();
+            self.rect_buffer = self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("rect_instances"),
+                    contents: bytes,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                });
+            self.rect_capacity = self.num_rects;
+        }
+        self.clamp_scroll();
+    }
+
+    pub fn scroll(&mut self, delta_y: f32) {
+        self.scroll_y -= delta_y;
+        self.clamp_scroll();
+    }
+
+    fn clamp_scroll(&mut self) {
+        let viewport = self.config.height as f32 / self.scale;
+        let max_scroll = (self.content_height - viewport).max(0.0);
+        self.scroll_y = self.scroll_y.clamp(0.0, max_scroll);
     }
 
     pub fn render(&mut self) -> anyhow::Result<()> {
@@ -115,6 +180,15 @@ impl State {
         if !self.is_surface_configured {
             return Ok(());
         }
+
+        let globals = Globals::new(
+            self.config.width as f32,
+            self.config.height as f32,
+            self.scale,
+            [0.0, self.scroll_y],
+        );
+        self.queue
+            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&globals));
 
         let output = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(surface_texture) => surface_texture,
@@ -142,16 +216,6 @@ impl State {
                 label: Some("Render Encoder"),
             });
 
-        let instance_data = bytemuck::cast_slice(&self.rects);
-        let camera_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("camera_bind"),
-            layout: &self.camera_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: self.camera_buffer.as_entire_binding(),
-            }],
-        });
-
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ui_rects"),
@@ -171,8 +235,10 @@ impl State {
             });
 
             pass.set_pipeline(&self.render_pipeline);
-            pass.set_bind_group(0, Some(&camera_bind), &[]);
-            pass.set_vertex_buffer(0, QUAD_VERTICES.slice(..));
+            pass.set_bind_group(0, Some(&self.camera_bind_group), &[]);
+            pass.set_vertex_buffer(0, self.rect_buffer.slice(..));
+            pass.set_index_buffer(self.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+            pass.draw_indexed(0..6, 0, 0..self.num_rects);
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -184,10 +250,31 @@ impl State {
     pub fn handle_key(
         &mut self,
         _event_loop: &winit::event_loop::ActiveEventLoop,
-        _code: KeyCode,
-        _is_pressed: bool,
+        code: KeyCode,
+        is_pressed: bool,
     ) {
+        if !is_pressed {
+            return;
+        }
+        let viewport = self.content_height as f32 / self.scale;
+        match code {
+            KeyCode::ArrowDown => self.scroll(-LINE_HEIGHT),
+            KeyCode::ArrowUp => self.scroll(LINE_HEIGHT),
+            _ => {}
+        }
     }
 
     pub fn update(&mut self) {}
+
+    fn demo_content() -> (Vec<Rect>, f32) {
+        let palette: [[f32; 4]; 3] = [
+            [0.90, 0.30, 0.30, 1.0],
+            [0.30, 0.90, 0.30, 1.0],
+            [0.30, 0.30, 0.90, 1.0],
+        ];
+        let rects = (0..10)
+            .map(|i| Rect::new([20.0, i as f32 * 60.0], [300.0, 40.0], palette[i % 3]))
+            .collect();
+        (rects, 3000.0)
+    }
 }

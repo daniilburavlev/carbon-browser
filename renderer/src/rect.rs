@@ -1,4 +1,3 @@
-pub(crate) const QUAD_VERTICES: &[f32] = &[0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
 pub(crate) const QUAD_INDICES: &[u16] = &[0, 1, 2, 0, 2, 3];
 
 #[repr(C)]

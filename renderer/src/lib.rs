@@ -3,6 +3,7 @@ use winit::event_loop::EventLoop;
 use crate::app::App;
 
 pub(crate) mod app;
+mod camera;
 pub mod event;
 mod pipeline;
 mod rect;

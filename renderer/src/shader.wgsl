@@ -8,7 +8,9 @@ struct Rect {
 struct Globals {
   resolution: vec2<f32>,
   scale: f32,
-  _pad: f32,
+  _pad0: f32,
+  scroll: vec2<f32>,
+  _pad1: vec2<f32>,
 };
 
 struct VertexInput {
@@ -32,7 +34,8 @@ fn vs_main(v: VertexInput, inst: InstanceInput) -> VertexOutput {
     vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)
   );
   let local = corners[v.vi % 4u] * inst.size;
-  let phys = (inst.pos + local) * globals.scale;
+  let doc = inst.pos + local - globals.scroll;
+  let phys = doc * globals.scale;
   let ndc = vec2(
     phys.x / globals.resolution.x * 2.0 - 1.0,
     1.0 - phys.y / globals.resolution.y * 2.0,

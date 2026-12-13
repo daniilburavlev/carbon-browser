@@ -1,6 +1,6 @@
-use wgpu::VertexState;
-
+use crate::camera::Globals;
 use crate::rect::Rect;
+use wgpu::VertexState;
 
 pub(crate) fn create_rect_pipeline(
     device: &wgpu::Device,
@@ -19,7 +19,7 @@ pub(crate) fn create_rect_pipeline(
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: false,
-                min_binding_size: wgpu::BufferSize::new(8),
+                min_binding_size: wgpu::BufferSize::new(size_of::<Globals>() as u64),
             },
             count: None,
         }],
