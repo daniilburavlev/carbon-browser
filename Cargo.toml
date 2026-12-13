@@ -8,6 +8,7 @@ members = [
   "engine",
   "network",
   "render",
+  "renderer",
 ]
 
 [workspace.package]
@@ -23,6 +24,7 @@ categories = ["web-programming", "parsing", "rendering"]
 
 [workspace.dependencies]
 anyhow = "1.0"
+bytemuck = { version = "1.25", features = ["derive"] }
 clap = { version = "4.6", features = ["derive"] }
 criterion = { version = "0.8", features = ["html_reports"] }
 chrono = "0.4"

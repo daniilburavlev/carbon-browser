@@ -43,7 +43,7 @@ impl State {
 
         let fonts = fonts();
 
-        State {
+        Self {
             window: window.clone(),
             surface,
             ctx: Context::new(device, queue),
