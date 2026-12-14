@@ -2,10 +2,11 @@ use crate::camera::Globals;
 use crate::pipeline::create_rect_pipeline;
 use crate::rect::{QUAD_INDICES, Rect};
 use std::sync::Arc;
-use wgpu::util::{DeviceExt, RenderEncoder};
+use wgpu::util::DeviceExt;
 use winit::{keyboard::KeyCode, window::Window};
 
 pub(crate) const LINE_HEIGHT: f32 = 40.0;
+pub(crate) const DEFAULT_RECTS_CAPACITY: u32 = 32;
 
 pub(crate) struct State {
     surface: wgpu::Surface<'static>,
@@ -105,8 +106,8 @@ impl State {
             usage: wgpu::BufferUsages::INDEX,
         });
 
-        let (rects, content_height) = Self::demo_content();
-        let rect_capacity = rects.len() as u32;
+        let rects = vec![Rect::default(); DEFAULT_RECTS_CAPACITY as usize];
+        let rect_capacity = DEFAULT_RECTS_CAPACITY;
         let rect_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("rect_instances"),
             contents: bytemuck::cast_slice(&rects),
@@ -128,7 +129,7 @@ impl State {
             rect_capacity,
             num_rects: rects.len() as u32,
             scale,
-            content_height,
+            content_height: 0.0,
             scroll_y: 0.0,
         })
     }
@@ -265,16 +266,4 @@ impl State {
     }
 
     pub fn update(&mut self) {}
-
-    fn demo_content() -> (Vec<Rect>, f32) {
-        let palette: [[f32; 4]; 3] = [
-            [0.90, 0.30, 0.30, 1.0],
-            [0.30, 0.90, 0.30, 1.0],
-            [0.30, 0.30, 0.90, 1.0],
-        ];
-        let rects = (0..10)
-            .map(|i| Rect::new([20.0, i as f32 * 60.0], [300.0, 40.0], palette[i % 3]))
-            .collect();
-        (rects, 3000.0)
-    }
 }
