@@ -1,5 +1,4 @@
-use crate::camera::Globals;
-use crate::rect::Rect;
+use crate::{camera::Globals, draw::rect::Rect};
 use wgpu::VertexState;
 
 pub(crate) fn create_rect_pipeline(

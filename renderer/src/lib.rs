@@ -4,12 +4,11 @@ use crate::app::App;
 
 pub(crate) mod app;
 mod camera;
-pub mod event;
+pub(crate) mod draw;
 mod pipeline;
-mod rect;
 pub(crate) mod render_loop;
-pub mod shapes;
 pub(crate) mod state;
+pub(crate) mod text;
 pub(crate) mod vertex;
 
 pub fn run() -> anyhow::Result<()> {

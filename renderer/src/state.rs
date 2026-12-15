@@ -1,6 +1,8 @@
-use crate::camera::Globals;
+use crate::draw::rect::Rect;
 use crate::pipeline::create_rect_pipeline;
-use crate::rect::{QUAD_INDICES, Rect};
+use crate::text::TextState;
+use crate::{camera::Globals, draw::rect::QUAD_INDICES};
+use glyphon::Resolution;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use winit::{keyboard::KeyCode, window::Window};
@@ -25,6 +27,7 @@ pub(crate) struct State {
     scale: f32,
     content_height: f32,
     scroll_y: f32,
+    text: TextState,
 }
 
 impl State {
@@ -39,7 +42,7 @@ impl State {
             display: None,
         });
 
-        let surface = instance.create_surface(window.clone()).unwrap();
+        let surface = instance.create_surface(window.clone())?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -114,6 +117,9 @@ impl State {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
 
+        let mut text = TextState::new(&device, &queue, surface_format);
+        text.add_text("hello");
+
         Ok(Self {
             surface,
             device,
@@ -129,8 +135,9 @@ impl State {
             rect_capacity,
             num_rects: rects.len() as u32,
             scale,
-            content_height: 0.0,
+            content_height: LINE_HEIGHT * 2.0,
             scroll_y: 0.0,
+            text,
         })
     }
 
@@ -224,7 +231,7 @@ impl State {
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -242,6 +249,35 @@ impl State {
             pass.draw_indexed(0..6, 0, 0..self.num_rects);
         }
 
+        {
+            self.text.prepare(
+                &self.device,
+                &self.queue,
+                Resolution {
+                    width: self.config.width,
+                    height: self.config.height,
+                },
+                self.scroll_y,
+            );
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("text"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.text.render(&mut pass);
+        }
+
         self.queue.submit(std::iter::once(encoder.finish()));
         self.queue.present(output);
 
@@ -257,7 +293,7 @@ impl State {
         if !is_pressed {
             return;
         }
-        let viewport = self.content_height as f32 / self.scale;
+        let viewport = self.content_height / self.scale;
         match code {
             KeyCode::ArrowDown => self.scroll(-LINE_HEIGHT),
             KeyCode::ArrowUp => self.scroll(LINE_HEIGHT),

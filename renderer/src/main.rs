@@ -1,5 +1,8 @@
 use renderer::run;
 
 fn main() {
-    if let Err(e) = run() {}
+    tracing_subscriber::fmt().init();
+    if let Err(e) = run() {
+        tracing::error!("cannot run app: {e}");
+    }
 }
