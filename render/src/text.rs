@@ -1,123 +1,96 @@
-use std::{cell::RefCell, collections::HashMap};
+use glyphon::{
+    Attrs, Cache, Color, FontSystem, Metrics, Resolution, SwashCache, TextArea, TextAtlas,
+    TextBounds, TextRenderer, Viewport,
+};
+use wgpu::MultisampleState;
 
-use dom::text::{FontFace, FontMetrics, LineMetrics};
-use valo::{FontCollection, ParagraphBuilder, TextStyle};
-
-const FAMILY_SANS: &str = "DejaVuSans";
-const FAMILY_SANS_BOLD: &str = "DejaVuSans-Bold";
-const FAMILY_SANS_ITALIC: &str = "DejaVuSans-Oblique";
-const FAMILY_SANS_BOLD_ITALIC: &str = "DejaVuSans-BoldOblique";
-const FAMILY_MONO: &str = "DejaVuSansMono";
-
-const FONT_FILES: [(FontFace, &str, &str); 5] = [
-    (FontFace::Regular, FAMILY_SANS, "DejaVuSans.ttf"),
-    (FontFace::Bold, FAMILY_SANS_BOLD, "DejaVuSans-Bold.ttf"),
-    (
-        FontFace::Italic,
-        FAMILY_SANS_ITALIC,
-        "DejaVuSans-Oblique.ttf",
-    ),
-    (
-        FontFace::BoldItalic,
-        FAMILY_SANS_BOLD_ITALIC,
-        "DejaVuSans-BoldOblique.ttf",
-    ),
-    (FontFace::Monospace, FAMILY_MONO, "DejaVuSansMono.ttf"),
-];
-
-/// The family label a `FontFace` is registered under.
-pub(crate) fn family_for(face: FontFace) -> &'static str {
-    FONT_FILES
-        .iter()
-        .find(|(f, _, _)| *f == face)
-        .map(|(_, family, _)| *family)
-        .unwrap_or(FAMILY_SANS)
+pub(crate) struct TextState {
+    pub(crate) font_system: FontSystem,
+    pub(crate) swash_cache: SwashCache,
+    pub(crate) viewport: Viewport,
+    pub(crate) atlas: TextAtlas,
+    pub(crate) text_renderer: TextRenderer,
+    pub(crate) text_buffers: Vec<glyphon::Buffer>,
 }
 
-/// Build a collection with every bundled face registered.
-pub(crate) fn fonts() -> FontCollection {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts");
-    let mut c = FontCollection::new();
-    for (_, family, file) in FONT_FILES {
-        let bytes = std::fs::read(format!("{dir}/{file}")).unwrap_or_else(|_| {
-            panic!("missing bundled fond: {dir}/{file}");
-        });
-        c.register(family, bytes).expect("register bundled font");
-    }
-    if let Some(id) = c.family(FAMILY_SANS) {
-        c.add_fallback(id);
-    }
-    c
-}
+impl TextState {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface_format: wgpu::TextureFormat,
+    ) -> Self {
+        let font_system = FontSystem::new();
+        let swash_cache = SwashCache::new();
+        let cache = Cache::new(device);
+        let viewport = Viewport::new(device, &cache);
+        let mut atlas = TextAtlas::new(device, queue, &cache, surface_format);
+        let text_renderer =
+            TextRenderer::new(&mut atlas, device, MultisampleState::default(), None);
 
-pub struct FontMetricsProvider {
-    fonts: RefCell<FontCollection>,
-    cache: RefCell<HashMap<(FontFace, u32, String), f32>>,
-}
-
-impl FontMetricsProvider {
-    pub fn new() -> Self {
         Self {
-            fonts: RefCell::new(fonts()),
-            cache: RefCell::new(HashMap::new()),
+            font_system,
+            swash_cache,
+            viewport,
+            atlas,
+            text_renderer,
+            text_buffers: vec![],
         }
     }
 
-    fn measure_raw(&self, text: &str, size: f32, face: FontFace) -> f32 {
-        let mut fonts = self.fonts.borrow_mut();
-        let mut builder = ParagraphBuilder::new(&mut fonts);
-        builder.add_text(
-            text,
-            &TextStyle::new(family_for(face), size, valo::Color::WHITE),
+    pub(crate) fn add_text(&mut self, text: &str) {
+        let mut buffer = glyphon::Buffer::new(&mut self.font_system, Metrics::new(30.0, 42.0));
+        buffer.set_size(Some(160.0), Some(200.0));
+
+        buffer.set_text(
+            "Some long visible text render",
+            &Attrs::new().family(glyphon::Family::SansSerif),
+            glyphon::Shaping::Advanced,
+            None,
         );
-        let mut paragraph = builder.build();
-        paragraph.layout(f32::INFINITY);
-        // `advance` is the real pen position, including trailing space glyphs
-        // that `width` may trim for layout.
-        let advance = paragraph.advance();
-        if advance > 0.0 {
-            advance
-        } else {
-            size * 0.3 * text.chars().count() as f32
+        buffer.shape_until_scroll(&mut self.font_system, false);
+        self.text_buffers.push(buffer);
+    }
+
+    pub(crate) fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        resolution: Resolution,
+        scroll_y: f32,
+    ) {
+        self.viewport.update(queue, resolution);
+        for buffer in &self.text_buffers {
+            self.text_renderer
+                .prepare(
+                    device,
+                    queue,
+                    &mut self.font_system,
+                    &mut self.atlas,
+                    &self.viewport,
+                    [TextArea {
+                        buffer,
+                        left: 10.0,
+                        top: 100.0 - scroll_y,
+                        scale: 1.0,
+                        bounds: TextBounds {
+                            left: 0,
+                            top: 0,
+                            right: 600,
+                            bottom: 1600,
+                        },
+                        default_color: Color::rgb(0, 0, 0),
+                        custom_glyphs: &[],
+                    }],
+                    &mut self.swash_cache,
+                )
+                .unwrap();
         }
     }
-}
 
-impl Default for FontMetricsProvider {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl FontMetrics for FontMetricsProvider {
-    fn measure(&self, text: &str, size: f32, face: FontFace) -> f32 {
-        let key = (face, size.to_bits(), text.to_string());
-        if let Some(width) = self.cache.borrow().get(&key) {
-            return *width;
-        }
-        let width = self.measure_raw(text, size, face);
-        self.cache.borrow_mut().insert(key, width);
-        width
-    }
-
-    fn line_metrics(&self, size: f32, face: FontFace) -> LineMetrics {
-        let mut fonts = self.fonts.borrow_mut();
-        let mut builder = ParagraphBuilder::new(&mut fonts);
-        builder.add_text(
-            "M",
-            &TextStyle::new(family_for(face), size, valo::Color::WHITE),
-        );
-        let mut paragraph = builder.build();
-        paragraph.layout(f32::INFINITY);
-        let (ascent, descent) = paragraph
-            .lines()
-            .first()
-            .map(|line| (line.ascent, line.descent))
-            .unwrap_or((size * 0.8, size * 0.2));
-        LineMetrics {
-            ascent,
-            descent,
-            line_height: ascent + descent,
+    pub(crate) fn render(&mut self, pass: &mut wgpu::RenderPass<'_>) {
+        match self.text_renderer.render(&self.atlas, &self.viewport, pass) {
+            Ok(_) => tracing::info!("text rendered"),
+            Err(e) => tracing::error!("text render failed: {e}"),
         }
     }
 }
