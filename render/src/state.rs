@@ -1,13 +1,13 @@
 use crate::draw::rect::Rect;
 use crate::pipeline::create_rect_pipeline;
-use crate::text::TextState;
+use crate::text::{TextAttrs, TextState};
 use crate::{camera::Globals, draw::rect::QUAD_INDICES};
-use glyphon::Resolution;
+use glyphon::{Color, Resolution};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use winit::{keyboard::KeyCode, window::Window};
 
-pub(crate) const LINE_HEIGHT: f32 = 40.0;
+pub(crate) const LINE_HEIGHT: f32 = 4.0;
 pub(crate) const DEFAULT_RECTS_CAPACITY: u32 = 32;
 
 pub(crate) struct State {
@@ -118,7 +118,30 @@ impl State {
         });
 
         let mut text = TextState::new(&device, &queue, surface_format);
-        text.add_text("hello");
+        text.add_text(
+            "hello",
+            TextAttrs {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+                font_size: 30.0,
+                line_height: 30.0,
+                color: Color::rgb(0, 0, 0),
+            },
+        );
+        text.add_text(
+            "world",
+            TextAttrs {
+                x: 100.0,
+                y: 200.0,
+                width: 100.0,
+                height: 100.0,
+                font_size: 30.0,
+                line_height: 30.0,
+                color: Color::rgb(0, 0, 0),
+            },
+        );
 
         Ok(Self {
             surface,
@@ -135,7 +158,7 @@ impl State {
             rect_capacity,
             num_rects: rects.len() as u32,
             scale,
-            content_height: LINE_HEIGHT * 2.0,
+            content_height: 2000.0,
             scroll_y: 0.0,
             text,
         })
@@ -275,6 +298,13 @@ impl State {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+
+            pass.set_pipeline(&self.render_pipeline);
+            pass.set_bind_group(0, Some(&self.camera_bind_group), &[]);
+            pass.set_vertex_buffer(0, self.rect_buffer.slice(..));
+            pass.set_index_buffer(self.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+            pass.draw_indexed(0..6, 0, 0..self.num_rects);
+
             self.text.render(&mut pass);
         }
 

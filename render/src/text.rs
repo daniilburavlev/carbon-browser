@@ -1,8 +1,39 @@
 use glyphon::{
     Attrs, Cache, Color, FontSystem, Metrics, Resolution, SwashCache, TextArea, TextAtlas,
-    TextBounds, TextRenderer, Viewport,
+    TextRenderer, Viewport,
 };
 use wgpu::MultisampleState;
+
+#[derive(Clone, Copy, Debug)]
+pub struct TextAttrs {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub color: Color,
+}
+
+impl TextAttrs {
+    fn bounds(self, scroll_y: f32) -> glyphon::TextBounds {
+        let left = self.x;
+        let top = self.y - scroll_y;
+        let right = self.x + self.width;
+        let bottom = top + self.height;
+        glyphon::TextBounds {
+            left: left as i32,
+            top: top as i32,
+            right: right as i32,
+            bottom: bottom as i32,
+        }
+    }
+}
+
+pub(crate) struct TextBuffer {
+    buffer: glyphon::Buffer,
+    attrs: TextAttrs,
+}
 
 pub(crate) struct TextState {
     pub(crate) font_system: FontSystem,
@@ -10,7 +41,7 @@ pub(crate) struct TextState {
     pub(crate) viewport: Viewport,
     pub(crate) atlas: TextAtlas,
     pub(crate) text_renderer: TextRenderer,
-    pub(crate) text_buffers: Vec<glyphon::Buffer>,
+    pub(crate) text_buffers: Vec<TextBuffer>,
 }
 
 impl TextState {
@@ -37,18 +68,21 @@ impl TextState {
         }
     }
 
-    pub(crate) fn add_text(&mut self, text: &str) {
-        let mut buffer = glyphon::Buffer::new(&mut self.font_system, Metrics::new(30.0, 42.0));
-        buffer.set_size(Some(160.0), Some(200.0));
+    pub(crate) fn add_text(&mut self, text: &str, attrs: TextAttrs) {
+        let mut buffer = glyphon::Buffer::new(
+            &mut self.font_system,
+            Metrics::new(attrs.font_size, attrs.line_height),
+        );
+        buffer.set_size(Some(attrs.width), Some(attrs.height));
 
         buffer.set_text(
-            "Some long visible text render",
+            text,
             &Attrs::new().family(glyphon::Family::SansSerif),
             glyphon::Shaping::Advanced,
             None,
         );
         buffer.shape_until_scroll(&mut self.font_system, false);
-        self.text_buffers.push(buffer);
+        self.text_buffers.push(TextBuffer { buffer, attrs });
     }
 
     pub(crate) fn prepare(
@@ -59,7 +93,8 @@ impl TextState {
         scroll_y: f32,
     ) {
         self.viewport.update(queue, resolution);
-        for buffer in &self.text_buffers {
+        for TextBuffer { buffer, attrs } in &self.text_buffers {
+            let bounds = attrs.bounds(scroll_y);
             self.text_renderer
                 .prepare(
                     device,
@@ -69,16 +104,11 @@ impl TextState {
                     &self.viewport,
                     [TextArea {
                         buffer,
-                        left: 10.0,
-                        top: 100.0 - scroll_y,
+                        left: attrs.x,
+                        top: attrs.y - scroll_y,
                         scale: 1.0,
-                        bounds: TextBounds {
-                            left: 0,
-                            top: 0,
-                            right: 600,
-                            bottom: 1600,
-                        },
-                        default_color: Color::rgb(0, 0, 0),
+                        bounds,
+                        default_color: attrs.color,
                         custom_glyphs: &[],
                     }],
                     &mut self.swash_cache,

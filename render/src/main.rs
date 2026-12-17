@@ -1,4 +1,4 @@
-use renderer::run;
+use render::run;
 
 fn main() {
     tracing_subscriber::fmt().init();

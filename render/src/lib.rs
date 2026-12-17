@@ -5,6 +5,7 @@ use crate::app::App;
 pub(crate) mod app;
 mod camera;
 pub(crate) mod draw;
+pub mod event;
 mod pipeline;
 pub(crate) mod render_loop;
 pub(crate) mod state;

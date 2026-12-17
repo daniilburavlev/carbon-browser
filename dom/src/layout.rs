@@ -5,7 +5,10 @@ use crate::{
     style::{Display, StyledNode},
     text::{FontFace, FontMetrics, InlineFragment},
 };
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 pub mod box_type;
 pub mod dimensions;
@@ -255,6 +258,26 @@ impl PageLayout {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct DomLayout {
+    layout: Arc<Mutex<PageLayout>>,
+}
+
+impl DomLayout {
+    pub fn new(node: StyledNode, viewport: Dimensions, metrics: &dyn FontMetrics) -> Self {
+        let page_layout = PageLayout::new(node, viewport, metrics);
+        Self {
+            layout: Arc::new(Mutex::new(page_layout)),
+        }
+    }
+
+    pub fn lock(&self) -> AppResult<MutexGuard<'_, PageLayout>> {
+        self.layout
+            .lock()
+            .map_err(|e| AppError::InvalidState(e.to_string()))
+    }
+}
+
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 struct ElementLengths {
     width: LengthOrAuto,
@@ -481,7 +504,7 @@ pub use node::NodeId;
 use crate::layout::inline_style::InlineStyle;
 use crate::layout::rectangle::Rectangle;
 use LengthOrAuto::{Auto, Length};
-use common::point::Point;
+use common::{AppResult, error::AppError, point::Point};
 use node::NodeIdGen;
 use rstar::{AABB, RTree};
 
