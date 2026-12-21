@@ -1,10 +1,5 @@
 use dom::layout::DomLayout;
-use dom::{
-    css::Stylesheet,
-    html::Html,
-    layout::{PageLayout, dimensions::Dimensions},
-    style::StyledNode,
-};
+use dom::{css::Stylesheet, html::Html, layout::dimensions::Dimensions, style::StyledNode};
 use network::{client::Client, url::TryIntoUrl};
 use render::{FontMetricsProvider, event::RenderEvent, render_loop::RenderLoop};
 

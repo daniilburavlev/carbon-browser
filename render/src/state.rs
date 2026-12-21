@@ -2,7 +2,7 @@ use crate::draw::rect::Rect;
 use crate::pipeline::create_rect_pipeline;
 use crate::text::{TextAttrs, TextState};
 use crate::{camera::Globals, draw::rect::QUAD_INDICES};
-use glyphon::{Color, Resolution};
+use glyphon::Resolution;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use winit::{keyboard::KeyCode, window::Window};
@@ -28,11 +28,13 @@ pub(crate) struct State {
     content_height: f32,
     scroll_y: f32,
     text: TextState,
+    needs_redraw: bool,
 }
 
 impl State {
     pub async fn new(window: Arc<Window>) -> anyhow::Result<Self> {
         let size = window.inner_size();
+        let scale = window.scale_factor() as f32;
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
@@ -82,12 +84,11 @@ impl State {
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
-            color_space: wgpu::SurfaceColorSpace::Auto,
+            color_space: wgpu::SurfaceColorSpace::Srgb,
         };
 
         let (camera_layout, render_pipeline) = create_rect_pipeline(&device, surface_format);
 
-        let scale = 1.0_f32;
         let globals = Globals::new(size.width as f32, size.height as f32, scale, [0.0, 0.0]);
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera_buffer"),
@@ -136,16 +137,19 @@ impl State {
             content_height: 2000.0,
             scroll_y: 0.0,
             text,
+            needs_redraw: true,
         })
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
+            self.scale = self.window.scale_factor() as f32;
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
             self.is_surface_configured = true;
             self.clamp_scroll();
+            self.needs_redraw = true;
         }
     }
 
@@ -167,26 +171,37 @@ impl State {
             self.rect_capacity = self.num_rects;
         }
         self.clamp_scroll();
+        self.needs_redraw = true;
+    }
+
+    pub fn set_texts<'a>(&mut self, texts: &[(&'a str, TextAttrs)]) {
+        for (text, attrs) in texts {
+            self.text.add_text(*text, *attrs);
+        }
+        self.needs_redraw = true;
     }
 
     pub fn scroll(&mut self, delta_y: f32) {
         self.scroll_y -= delta_y;
         self.clamp_scroll();
+        self.needs_redraw = true;
     }
 
     fn clamp_scroll(&mut self) {
         let viewport = self.config.height as f32 / self.scale;
         let max_scroll = (self.content_height - viewport).max(0.0);
         self.scroll_y = self.scroll_y.clamp(0.0, max_scroll);
+        tracing::info!("scroll: {}", self.scroll_y);
     }
 
     pub fn render(&mut self) -> anyhow::Result<()> {
-        self.window.request_redraw();
-
+        if self.needs_redraw {
+            self.needs_redraw = false;
+            self.window.request_redraw();
+        }
         if !self.is_surface_configured {
             return Ok(());
         }
-
         let globals = Globals::new(
             self.config.width as f32,
             self.config.height as f32,
@@ -303,6 +318,7 @@ impl State {
             KeyCode::ArrowUp => self.scroll(LINE_HEIGHT),
             _ => {}
         }
+        self.window.request_redraw();
     }
 
     pub fn update(&mut self) {}

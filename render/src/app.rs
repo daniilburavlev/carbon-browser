@@ -1,11 +1,10 @@
-use std::sync::Arc;
-
 use common::AppResult;
 use dom::{
     css::{Color, Value},
     layout::{DomLayout, LayoutBox, NodeId, PageLayout},
     style::StyledNode,
 };
+use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
     event::{KeyEvent, WindowEvent},
@@ -14,6 +13,7 @@ use winit::{
     window::Window,
 };
 
+use crate::text::TextAttrs;
 use crate::{draw::rect::Rect, event::RenderEvent, state::State};
 
 pub(crate) struct App {
@@ -27,8 +27,9 @@ impl App {
 
     fn handle_layout(&mut self, layout: DomLayout) -> AppResult<()> {
         let mut rects = vec![];
+        let mut texts = vec![];
         let page_layout = layout.lock()?;
-        self.render_layout(&mut rects, &page_layout, page_layout.root());
+        self.render_layout(&mut rects, &mut texts, &page_layout, page_layout.root());
         let content_height = rects
             .iter()
             .map(|rect| rect.bottom())
@@ -36,19 +37,26 @@ impl App {
             .unwrap_or_default();
         if let Some(state) = self.state.as_mut() {
             state.set_rects(&rects, content_height);
+            state.set_texts(&texts);
         }
         Ok(())
     }
 
-    fn render_layout(&mut self, rects: &mut Vec<Rect>, page_layout: &PageLayout, id: NodeId) {
+    fn render_layout<'a>(
+        &mut self,
+        rects: &mut Vec<Rect>,
+        texts: &mut Vec<(&'a str, TextAttrs)>,
+        page_layout: &'a PageLayout,
+        id: NodeId,
+    ) {
         let Some(layout_box) = page_layout.get(id) else {
             return;
         };
         self.render_background(rects, layout_box);
         self.render_borders(rects, layout_box);
-        self.render_text(rects, layout_box);
+        self.render_text(texts, layout_box);
         for &child in page_layout.children(id) {
-            self.render_layout(rects, page_layout, child);
+            self.render_layout(rects, texts, page_layout, child);
         }
     }
 
@@ -62,7 +70,26 @@ impl App {
 
     fn render_borders(&mut self, rects: &mut Vec<Rect>, layout_box: &LayoutBox) {}
 
-    fn render_text(&mut self, rects: &mut Vec<Rect>, layout_box: &LayoutBox) {}
+    fn render_text<'a>(
+        &mut self,
+        texts: &mut Vec<(&'a str, TextAttrs)>,
+        layout_box: &'a LayoutBox,
+    ) {
+        for fragment in &layout_box.fragments {
+            texts.push((
+                &fragment.text,
+                TextAttrs {
+                    x: fragment.x,
+                    y: fragment.baseline,
+                    width: fragment.width,
+                    height: fragment.font_size * 10.0,
+                    font_size: fragment.font_size,
+                    line_height: fragment.font_size * 1.2,
+                    color: glyphon::Color::rgb(0, 0, 0),
+                },
+            ));
+        }
+    }
 }
 
 impl ApplicationHandler<RenderEvent> for App {
@@ -119,7 +146,7 @@ impl ApplicationHandler<RenderEvent> for App {
 
 fn background_color(layout_box: &LayoutBox) -> Option<Color> {
     let style = layout_box.styled_node()?;
-    color_property(style, &["background-color", "bachground"])
+    color_property(style, &["background-color", "background"])
 }
 
 fn color_property(style: &StyledNode, names: &[&str]) -> Option<Color> {
