@@ -1,8 +1,8 @@
-use render::run;
+use render::RenderLoop;
 
-fn main() {
-    tracing_subscriber::fmt().init();
-    if let Err(e) = run() {
-        tracing::error!("cannot run app: {e}");
-    }
+fn main() -> anyhow::Result<()> {
+    let mut render_loop = RenderLoop::new()?;
+    let (tx, rx) = render_loop.split()?;
+    render_loop.run()?;
+    Ok(())
 }

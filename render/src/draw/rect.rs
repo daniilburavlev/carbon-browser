@@ -1,5 +1,3 @@
-use crate::draw::color::Color;
-
 pub(crate) const QUAD_INDICES: &[u16] = &[0, 1, 2, 0, 2, 3];
 
 #[repr(C)]
@@ -13,6 +11,10 @@ pub struct Rect {
 impl Rect {
     pub fn new(pos: [f32; 2], size: [f32; 2], color: [f32; 4]) -> Self {
         Self { pos, size, color }
+    }
+
+    pub fn bottom(&self) -> f32 {
+        self.pos[1] + self.size[1]
     }
 }
 

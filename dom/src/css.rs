@@ -543,6 +543,15 @@ impl Color {
         b: 0,
         a: 0,
     };
+
+    pub fn rgba(self) -> [f32; 4] {
+        [
+            self.r as f32 / 255.0,
+            self.g as f32 / 255.0,
+            self.b as f32 / 255.0,
+            self.a as f32 / 255.0,
+        ]
+    }
 }
 
 impl Default for Color {

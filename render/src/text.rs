@@ -1,7 +1,9 @@
+use dom::text::{FontFace, FontMetrics, LineMetrics};
 use glyphon::{
     Attrs, Cache, Color, FontSystem, Metrics, Resolution, SwashCache, TextArea, TextAtlas,
     TextRenderer, Viewport,
 };
+use std::sync::{Arc, Mutex};
 use wgpu::MultisampleState;
 
 #[derive(Clone, Copy, Debug)]
@@ -93,34 +95,94 @@ impl TextState {
         scroll_y: f32,
     ) {
         self.viewport.update(queue, resolution);
-        for TextBuffer { buffer, attrs } in &self.text_buffers {
-            let bounds = attrs.bounds(scroll_y);
-            self.text_renderer
-                .prepare(
-                    device,
-                    queue,
-                    &mut self.font_system,
-                    &mut self.atlas,
-                    &self.viewport,
-                    [TextArea {
-                        buffer,
-                        left: attrs.x,
-                        top: attrs.y - scroll_y,
-                        scale: 1.0,
-                        bounds,
-                        default_color: attrs.color,
-                        custom_glyphs: &[],
-                    }],
-                    &mut self.swash_cache,
-                )
-                .unwrap();
-        }
+        let text_areas: Vec<TextArea> = self
+            .text_buffers
+            .iter()
+            .map(|TextBuffer { buffer, attrs }| TextArea {
+                buffer,
+                left: attrs.x,
+                top: attrs.y - scroll_y,
+                scale: 1.0,
+                bounds: attrs.bounds(scroll_y),
+                default_color: attrs.color,
+                custom_glyphs: &[],
+            })
+            .collect();
+        self.text_renderer
+            .prepare(
+                device,
+                queue,
+                &mut self.font_system,
+                &mut self.atlas,
+                &self.viewport,
+                text_areas,
+                &mut self.swash_cache,
+            )
+            .unwrap();
     }
 
     pub(crate) fn render(&mut self, pass: &mut wgpu::RenderPass<'_>) {
         match self.text_renderer.render(&self.atlas, &self.viewport, pass) {
             Ok(_) => tracing::info!("text rendered"),
             Err(e) => tracing::error!("text render failed: {e}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FontMetricsProvider {
+    font_system: Arc<Mutex<FontSystem>>,
+}
+
+impl FontMetricsProvider {
+    pub fn new() -> Self {
+        Self {
+            font_system: Arc::new(Mutex::new(FontSystem::new())),
+        }
+    }
+
+    fn attrs(face: FontFace) -> Attrs<'static> {
+        Attrs::new()
+    }
+
+    fn make_buffer(
+        &self,
+        text: &str,
+        size: f32,
+        line_height: f32,
+        face: FontFace,
+    ) -> glyphon::Buffer {
+        let mut font_system = self.font_system.lock().unwrap();
+        let metrics = Metrics::new(size, line_height);
+        let mut buffer = glyphon::Buffer::new(&mut font_system, metrics);
+        buffer.set_size(Some(f32::MAX), Some(f32::MAX));
+        buffer.set_text(text, &Self::attrs(face), glyphon::Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut font_system, false);
+        buffer
+    }
+}
+
+impl FontMetrics for FontMetricsProvider {
+    fn measure(&self, text: &str, size: f32, face: FontFace) -> f32 {
+        let line_height = size * 1.2;
+        let buffer = self.make_buffer(text, size, line_height, face);
+        buffer
+            .layout_runs()
+            .fold(0.0_f32, |width, run| run.line_w.max(width))
+    }
+
+    fn line_metrics(&self, size: f32, face: FontFace) -> LineMetrics {
+        let sample = "Ag";
+        let line_height = size * 1.2;
+        let buffer = self.make_buffer(sample, size, line_height, face);
+        let line = buffer
+            .layout_runs()
+            .next()
+            .expect("sample string produced no layout line");
+        LineMetrics {
+            ascent: 10.0,
+            descent: 1.0,
+            line_height,
         }
     }
 }

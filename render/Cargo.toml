@@ -13,6 +13,7 @@ categories.workspace = true
 [dependencies]
 anyhow.workspace = true
 bytemuck.workspace = true
+common.workspace = true
 dom.workspace = true
 glyphon.workspace = true
 pollster.workspace = true

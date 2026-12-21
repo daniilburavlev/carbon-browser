@@ -117,32 +117,7 @@ impl State {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
 
-        let mut text = TextState::new(&device, &queue, surface_format);
-        text.add_text(
-            "hello",
-            TextAttrs {
-                x: 0.0,
-                y: 0.0,
-                width: 100.0,
-                height: 100.0,
-                font_size: 30.0,
-                line_height: 30.0,
-                color: Color::rgb(0, 0, 0),
-            },
-        );
-        text.add_text(
-            "world",
-            TextAttrs {
-                x: 100.0,
-                y: 200.0,
-                width: 100.0,
-                height: 100.0,
-                font_size: 30.0,
-                line_height: 30.0,
-                color: Color::rgb(0, 0, 0),
-            },
-        );
-
+        let text = TextState::new(&device, &queue, surface_format);
         Ok(Self {
             surface,
             device,
@@ -323,7 +298,6 @@ impl State {
         if !is_pressed {
             return;
         }
-        let viewport = self.content_height / self.scale;
         match code {
             KeyCode::ArrowDown => self.scroll(-LINE_HEIGHT),
             KeyCode::ArrowUp => self.scroll(LINE_HEIGHT),

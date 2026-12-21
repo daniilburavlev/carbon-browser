@@ -3,10 +3,10 @@ use std::{fs, path::PathBuf};
 use dom::{
     css::Stylesheet,
     html::Html,
-    layout::{PageLayout, dimensions::Dimensions, rectangle::Rectangle},
+    layout::{DomLayout, dimensions::Dimensions, rectangle::Rectangle},
     style::StyledNode,
 };
-use render::{event::RenderEvent, render_loop::RenderLoop, text::FontMetricsProvider};
+use render::{FontMetricsProvider, event::RenderEvent, render_loop::RenderLoop};
 
 pub(crate) fn run(html: PathBuf, css: Option<PathBuf>) -> anyhow::Result<()> {
     tracing::info!("render from file: {}", html.to_str().unwrap());
@@ -36,15 +36,15 @@ fn run_engine_with_html_css(html: &str, sheet: &str) -> anyhow::Result<()> {
         ..Default::default()
     };
     let metrics = FontMetricsProvider::new();
-    let layout = PageLayout::new(styled, viewport, &metrics);
+    let layout = DomLayout::new(styled, viewport, &metrics);
 
-    let render_loop = RenderLoop::new();
-    let (mut tx, _) = render_loop.split();
+    let mut render_loop = RenderLoop::new()?;
+    let (mut tx, _) = render_loop.split()?;
 
     std::thread::spawn(move || {
         tx.send(RenderEvent::Render(layout))
             .expect("send new event");
     });
-    render_loop.run();
+    render_loop.run()?;
     Ok(())
 }

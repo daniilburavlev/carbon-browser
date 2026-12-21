@@ -1,5 +1,11 @@
 use std::sync::Arc;
 
+use common::AppResult;
+use dom::{
+    css::{Color, Value},
+    layout::{DomLayout, LayoutBox, NodeId, PageLayout},
+    style::StyledNode,
+};
 use winit::{
     application::ApplicationHandler,
     event::{KeyEvent, WindowEvent},
@@ -8,7 +14,7 @@ use winit::{
     window::Window,
 };
 
-use crate::state::State;
+use crate::{draw::rect::Rect, event::RenderEvent, state::State};
 
 pub(crate) struct App {
     state: Option<State>,
@@ -18,24 +24,69 @@ impl App {
     pub fn new() -> Self {
         Self { state: None }
     }
+
+    fn handle_layout(&mut self, layout: DomLayout) -> AppResult<()> {
+        let mut rects = vec![];
+        let page_layout = layout.lock()?;
+        self.render_layout(&mut rects, &page_layout, page_layout.root());
+        let content_height = rects
+            .iter()
+            .map(|rect| rect.bottom())
+            .reduce(f32::max)
+            .unwrap_or_default();
+        if let Some(state) = self.state.as_mut() {
+            state.set_rects(&rects, content_height);
+        }
+        Ok(())
+    }
+
+    fn render_layout(&mut self, rects: &mut Vec<Rect>, page_layout: &PageLayout, id: NodeId) {
+        let Some(layout_box) = page_layout.get(id) else {
+            return;
+        };
+        self.render_background(rects, layout_box);
+        self.render_borders(rects, layout_box);
+        self.render_text(rects, layout_box);
+        for &child in page_layout.children(id) {
+            self.render_layout(rects, page_layout, child);
+        }
+    }
+
+    fn render_background(&mut self, rects: &mut Vec<Rect>, layout_box: &LayoutBox) {
+        let rect = layout_box.dimensions.padding_box();
+        if let Some(color) = background_color(layout_box) {
+            let rect = Rect::new([rect.x, rect.y], [rect.width, rect.height], color.rgba());
+            rects.push(rect);
+        }
+    }
+
+    fn render_borders(&mut self, rects: &mut Vec<Rect>, layout_box: &LayoutBox) {}
+
+    fn render_text(&mut self, rects: &mut Vec<Rect>, layout_box: &LayoutBox) {}
 }
 
-impl ApplicationHandler<State> for App {
+impl ApplicationHandler<RenderEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let window_attributes = Window::default_attributes();
         let window = Arc::new(event_loop.create_window(window_attributes).unwrap());
         self.state = Some(pollster::block_on(State::new(window)).unwrap());
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: State) {
-        self.state = Some(event);
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: RenderEvent) {
+        match event {
+            RenderEvent::Render(layout) => {
+                if let Err(e) = self.handle_layout(layout) {
+                    tracing::error!("{e}");
+                }
+            }
+        }
     }
 
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
         _window_id: winit::window::WindowId,
-        event: winit::event::WindowEvent,
+        event: WindowEvent,
     ) {
         let state = match &mut self.state {
             Some(canvas) => canvas,
@@ -64,4 +115,18 @@ impl ApplicationHandler<State> for App {
             _ => {}
         }
     }
+}
+
+fn background_color(layout_box: &LayoutBox) -> Option<Color> {
+    let style = layout_box.styled_node()?;
+    color_property(style, &["background-color", "bachground"])
+}
+
+fn color_property(style: &StyledNode, names: &[&str]) -> Option<Color> {
+    for name in names {
+        if let Some(Value::ColorValue(c)) = style.value(name) {
+            return Some(c);
+        }
+    }
+    None
 }
