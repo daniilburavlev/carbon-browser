@@ -27,7 +27,8 @@ async fn load_page(client: &mut Client, url: impl TryIntoUrl) -> anyhow::Result<
     let html = fetch_text(client, url).await?;
     let dom = Html::parse(&html);
     let css = fetch_linked_css(client, &dom, &base_url).await;
-    let sheet = Stylesheet::parse(&css);
+    let mut sheet = Stylesheet::document_stylesheet(&dom);
+    sheet.concat(Stylesheet::parse(&css));
     let styled = StyledNode::style_tree(dom, sheet);
     Ok(DomLayout::new(
         styled,

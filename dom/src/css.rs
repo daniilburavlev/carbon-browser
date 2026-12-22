@@ -166,6 +166,17 @@ impl<'a> Parser<'a> {
                     self.bump();
                     matched_something = true;
                 }
+                ':' => {
+                    self.bump();
+                    if self.next_char() == ':' {
+                        return None;
+                    }
+                    let pseudo = self.parse_identifier().to_ascii_lowercase();
+                    if pseudo != "link" {
+                        return None;
+                    }
+                    matched_something = true;
+                }
                 c if is_identifier_char(c) => {
                     selector.tag_name = Some(self.parse_identifier().to_ascii_lowercase());
                     matched_something = true;
@@ -406,24 +417,48 @@ fn parse_color_function(word: &str, parser: &mut Parser) -> Option<Color> {
     }
     let start = parser.pos + 1;
     let end = parser.input[start..].find(')').map(|i| start + i)?;
-    let args: Vec<f32> = parser.input[start..end]
+
+    let args: Vec<(f32, bool)> = parser.input[start..end]
         .split([',', ' ', '/'])
-        .filter(|s| !s.trim().is_empty())
-        .filter_map(|s| s.trim().trim_end_matches('%').parse::<f32>().ok())
+        .filter_map(|raw| {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                return None;
+            }
+            match raw.strip_suffix('%') {
+                Some(num) => num.trim().parse::<f32>().ok().map(|v| (v, true)),
+                None => raw.parse::<f32>().ok().map(|v| (v, false)),
+            }
+        })
         .collect();
     parser.pos = end + 1;
     if args.len() < 3 {
         return None;
     }
-    let a = if args.len() >= 4 {
-        (args[3] * 255.0).round() as u8
-    } else {
-        255
+
+    // Color channels: a percentage is scaled from `0..100%` to `0..255`,
+    // plain numbers are used as is. Both are clamped to the byte range.
+    let channel = |arg: (f32, bool)| {
+        let (value, is_percent) = arg;
+        let scaled = if is_percent {
+            value * 255.0 / 100.0
+        } else {
+            value
+        };
+        scaled.round().clamp(0.0, 255.0) as u8
     };
+
+    // Alpha: a `0..1` number or a percentage
+    let a = match args.get(3) {
+        Some(&(value, true)) => (value * 255.0 / 100.0).round().clamp(0.0, 255.0) as u8,
+        Some(&(value, false)) => (value * 255.0).round().clamp(0.0, 255.0) as u8,
+        None => 255,
+    };
+
     Some(Color {
-        r: args[0] as u8,
-        g: args[1] as u8,
-        b: args[2] as u8,
+        r: channel(args[0]),
+        g: channel(args[1]),
+        b: channel(args[2]),
         a,
     })
 }
@@ -534,7 +569,11 @@ impl Color {
     pub const BLACK: Self = Self::rgb(0, 0, 0);
 
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
-        Self { r, g, b, a: 255 }
+        Self::rgba(r, g, b, 255)
+    }
+
+    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
     }
 
     pub const TRANSPARENT: Self = Self {
@@ -544,7 +583,8 @@ impl Color {
         a: 0,
     };
 
-    pub fn rgba(self) -> [f32; 4] {
+    pub fn as_rgba(self) -> [f32; 4] {
+        tracing::info!("color to rgba: {:?}", self);
         [
             self.r as f32 / 255.0,
             self.g as f32 / 255.0,
@@ -640,5 +680,52 @@ mod tests {
             })
         );
         assert_eq!(ss.rules[1].selectors.len(), 2);
+    }
+
+    #[test]
+    fn link_pseudo_class_is_stripped_from_the_selector() {
+        let ss = Stylesheet::parse("a:link { color: #000000; }");
+        assert_eq!(ss.rules.len(), 1);
+        assert_eq!(
+            ss.rules[0].selectors[0],
+            Selector::Simple(SimpleSelector {
+                tag_name: Some("a".into()),
+                ..Default::default()
+            })
+        );
+        assert_eq!(
+            ss.rules[0].declarations[0].value,
+            Value::ColorValue(Color::rgb(0, 0, 0))
+        );
+    }
+
+    #[test]
+    fn unmatchable_pseudo_classes_drop_the_rule() {
+        let ss = Stylesheet::parse(
+            "a:visited { color: gray; } a:hover { color: red; } a:focus { color: blue; } a::before { content: 'x'; }",
+        );
+        assert!(
+            ss.rules.is_empty(),
+            "pseudo-classes this engine can never match must drop the rule"
+        );
+    }
+
+    #[test]
+    fn rgb_functions_accept_percentages() {
+        let ss = Stylesheet::parse(
+            "p { color: rgb(100%, 0%, 50%); background-color: rgba(0, 0, 0, 50%); }",
+        );
+        assert_eq!(ss.rules.len(), 1);
+        let d = &ss.rules[0].declarations;
+        assert_eq!(d[0].value, Value::ColorValue(Color::rgb(255, 0, 128)));
+        assert_eq!(
+            d[1].value,
+            Value::ColorValue(Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 128
+            })
+        );
     }
 }
