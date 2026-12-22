@@ -32,6 +32,6 @@ async fn load_page(client: &mut Client, url: impl TryIntoUrl) -> anyhow::Result<
     Ok(DomLayout::new(
         styled,
         Dimensions::viewport(800.0, 600.0),
-        &FontMetricsProvider::new(2.0),
+        &FontMetricsProvider::new(),
     ))
 }

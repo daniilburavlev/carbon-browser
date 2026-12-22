@@ -82,10 +82,16 @@ impl App {
                     x: fragment.x,
                     y: fragment.baseline,
                     width: fragment.width,
-                    height: fragment.font_size * 10.0,
+                    height: fragment.font_size,
                     font_size: fragment.font_size,
                     line_height: fragment.font_size * 1.2,
-                    color: glyphon::Color::rgb(0, 0, 0),
+                    face: fragment.face,
+                    color: glyphon::Color::rgba(
+                        fragment.color.r,
+                        fragment.color.g,
+                        fragment.color.b,
+                        fragment.color.a,
+                    ),
                 },
             ));
         }

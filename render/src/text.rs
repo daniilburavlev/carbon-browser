@@ -1,7 +1,7 @@
 use dom::text::{FontFace, FontMetrics, LineMetrics};
 use glyphon::{
-    Attrs, Cache, Color, FontSystem, Metrics, Resolution, SwashCache, TextArea, TextAtlas,
-    TextRenderer, Viewport,
+    Attrs, Cache, Color, Family, FontSystem, Metrics, Resolution, Style, SwashCache, TextArea,
+    TextAtlas, TextRenderer, Viewport, Weight,
 };
 use std::sync::{Arc, Mutex};
 use wgpu::MultisampleState;
@@ -9,12 +9,25 @@ use wgpu::MultisampleState;
 #[derive(Clone, Copy, Debug)]
 pub struct TextAttrs {
     pub x: f32,
+    /// Baseline of the fragment, in layout (logical) pixels.
     pub y: f32,
     pub width: f32,
     pub height: f32,
     pub font_size: f32,
     pub line_height: f32,
+    pub face: FontFace,
     pub color: Color,
+}
+
+fn glyph_attrs(face: FontFace) -> Attrs<'static> {
+    let (family, weight, style) = match face {
+        FontFace::Monospace => (Family::Monospace, Weight::NORMAL, Style::Normal),
+        FontFace::Regular => (Family::SansSerif, Weight::NORMAL, Style::Normal),
+        FontFace::Bold => (Family::SansSerif, Weight::BOLD, Style::Normal),
+        FontFace::Italic => (Family::SansSerif, Weight::NORMAL, Style::Italic),
+        FontFace::BoldItalic => (Family::SansSerif, Weight::BOLD, Style::Italic),
+    };
+    Attrs::new().family(family).weight(weight).style(style)
 }
 
 impl TextAttrs {
@@ -30,19 +43,14 @@ impl TextAttrs {
             bottom: bottom as i32,
         }
     }
-
-    fn width_with_scale(&self, scale: f32) -> f32 {
-        self.width * scale
-    }
-
-    fn height_with_scale(&self, scale: f32) -> f32 {
-        self.height * scale
-    }
 }
 
 pub(crate) struct TextBuffer {
     buffer: glyphon::Buffer,
     attrs: TextAttrs,
+    /// Distance from the top of the buffer to the first line's baseline, in
+    /// buffer units. Used to anchor the fragment's baseline exactly.
+    ascent: f32,
 }
 
 pub(crate) struct TextState {
@@ -86,19 +94,27 @@ impl TextState {
             &mut self.font_system,
             Metrics::new(attrs.font_size, attrs.line_height),
         );
-        buffer.set_size(
-            Some(attrs.width_with_scale(self.scale)),
-            Some(attrs.height_with_scale(self.scale)),
-        );
+        // Fragments are already wrapped by the layout engine, so the buffer is
+        // unbounded to prevent glyphon from re-wrapping them here.
+        buffer.set_size(None, None);
 
         buffer.set_text(
             text,
-            &Attrs::new().family(glyphon::Family::SansSerif),
+            &glyph_attrs(attrs.face),
             glyphon::Shaping::Advanced,
             None,
         );
         buffer.shape_until_scroll(&mut self.font_system, false);
-        self.text_buffers.push(TextBuffer { buffer, attrs });
+        let ascent = buffer
+            .layout_runs()
+            .next()
+            .map(|run| run.line_y)
+            .unwrap_or(attrs.line_height * 0.8);
+        self.text_buffers.push(TextBuffer {
+            buffer,
+            attrs,
+            ascent,
+        });
     }
 
     pub(crate) fn prepare(
@@ -109,18 +125,38 @@ impl TextState {
         scroll_y: f32,
     ) {
         self.viewport.update(queue, resolution);
+        let scale = self.scale;
         let text_areas: Vec<TextArea> = self
             .text_buffers
             .iter()
-            .map(|TextBuffer { buffer, attrs }| TextArea {
-                buffer,
-                left: attrs.x,
-                top: attrs.y - scroll_y,
-                scale: self.scale,
-                bounds: attrs.bounds(scroll_y),
-                default_color: attrs.color,
-                custom_glyphs: &[],
-            })
+            .map(
+                |TextBuffer {
+                     buffer,
+                     attrs,
+                     ascent,
+                 }| {
+                    // Layout produces logical (scale independent) coordinates, the
+                    // rect pipeline multiplies them by `scale` in the shader, so the
+                    // text areas are converted to physical pixels the same way.
+                    let left = attrs.x * scale;
+                    let baseline = (attrs.y - scroll_y) * scale;
+                    TextArea {
+                        buffer,
+                        left,
+                        top: baseline - ascent * scale,
+                        scale,
+                        bounds: glyphon::TextBounds {
+                            left: (left - 1.0).floor() as i32,
+                            top: (baseline - ascent * scale - 1.0).floor() as i32,
+                            right: (left + attrs.width * scale + 1.0).ceil() as i32,
+                            bottom: (baseline + (attrs.line_height - ascent) * scale + 1.0).ceil()
+                                as i32,
+                        },
+                        default_color: attrs.color,
+                        custom_glyphs: &[],
+                    }
+                },
+            )
             .collect();
         self.text_renderer
             .prepare(
@@ -146,19 +182,13 @@ impl TextState {
 #[derive(Clone, Debug)]
 pub struct FontMetricsProvider {
     font_system: Arc<Mutex<FontSystem>>,
-    scale: f32,
 }
 
 impl FontMetricsProvider {
-    pub fn new(scale: f32) -> Self {
+    pub fn new() -> Self {
         Self {
             font_system: Arc::new(Mutex::new(FontSystem::new())),
-            scale,
         }
-    }
-
-    fn attrs(face: FontFace) -> Attrs<'static> {
-        Attrs::new()
     }
 
     fn make_buffer(
@@ -172,9 +202,15 @@ impl FontMetricsProvider {
         let metrics = Metrics::new(size, line_height);
         let mut buffer = glyphon::Buffer::new(&mut font_system, metrics);
         buffer.set_size(Some(f32::MAX), Some(f32::MAX));
-        buffer.set_text(text, &Self::attrs(face), glyphon::Shaping::Advanced, None);
+        buffer.set_text(text, &glyph_attrs(face), glyphon::Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut font_system, false);
         buffer
+    }
+}
+
+impl Default for FontMetricsProvider {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -182,7 +218,6 @@ const LINE_HEIGHT_MULTIPLIER: f32 = 1.2;
 
 impl FontMetrics for FontMetricsProvider {
     fn measure(&self, text: &str, size: f32, face: FontFace) -> f32 {
-        let size = size * self.scale;
         let line_height = size * LINE_HEIGHT_MULTIPLIER;
         let buffer = self.make_buffer(text, size, line_height, face);
         buffer
@@ -190,21 +225,11 @@ impl FontMetrics for FontMetricsProvider {
             .fold(0.0_f32, |width, run| run.line_w.max(width))
     }
 
-    fn line_metrics(&self, size: f32, face: FontFace) -> LineMetrics {
-        let size = size * self.scale;
-        let sample = "Ag";
-        let line_height = size * LINE_HEIGHT_MULTIPLIER;
-        let buffer = self.make_buffer(sample, size, line_height, face);
-        let line = buffer
-            .layout_runs()
-            .next()
-            .expect("sample string produced no layout line");
-        let ascent = size * 0.8;
-        let descent = size * 0.2;
+    fn line_metrics(&self, size: f32, _face: FontFace) -> LineMetrics {
         LineMetrics {
-            ascent,
-            descent,
-            line_height,
+            ascent: size * 0.8,
+            descent: size * 0.2,
+            line_height: size * LINE_HEIGHT_MULTIPLIER,
         }
     }
 }
