@@ -30,6 +30,14 @@ impl TextAttrs {
             bottom: bottom as i32,
         }
     }
+
+    fn width_with_scale(&self, scale: f32) -> f32 {
+        self.width * scale
+    }
+
+    fn height_with_scale(&self, scale: f32) -> f32 {
+        self.height * scale
+    }
 }
 
 pub(crate) struct TextBuffer {
@@ -44,6 +52,7 @@ pub(crate) struct TextState {
     pub(crate) atlas: TextAtlas,
     pub(crate) text_renderer: TextRenderer,
     pub(crate) text_buffers: Vec<TextBuffer>,
+    pub(crate) scale: f32,
 }
 
 impl TextState {
@@ -51,6 +60,7 @@ impl TextState {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
+        scale: f32,
     ) -> Self {
         let font_system = FontSystem::new();
         let swash_cache = SwashCache::new();
@@ -67,6 +77,7 @@ impl TextState {
             atlas,
             text_renderer,
             text_buffers: vec![],
+            scale,
         }
     }
 
@@ -75,7 +86,10 @@ impl TextState {
             &mut self.font_system,
             Metrics::new(attrs.font_size, attrs.line_height),
         );
-        buffer.set_size(Some(attrs.width), Some(attrs.height));
+        buffer.set_size(
+            Some(attrs.width_with_scale(self.scale)),
+            Some(attrs.height_with_scale(self.scale)),
+        );
 
         buffer.set_text(
             text,
@@ -102,7 +116,7 @@ impl TextState {
                 buffer,
                 left: attrs.x,
                 top: attrs.y - scroll_y,
-                scale: 1.0,
+                scale: self.scale,
                 bounds: attrs.bounds(scroll_y),
                 default_color: attrs.color,
                 custom_glyphs: &[],
@@ -132,12 +146,14 @@ impl TextState {
 #[derive(Clone, Debug)]
 pub struct FontMetricsProvider {
     font_system: Arc<Mutex<FontSystem>>,
+    scale: f32,
 }
 
 impl FontMetricsProvider {
-    pub fn new() -> Self {
+    pub fn new(scale: f32) -> Self {
         Self {
             font_system: Arc::new(Mutex::new(FontSystem::new())),
+            scale,
         }
     }
 
@@ -162,9 +178,12 @@ impl FontMetricsProvider {
     }
 }
 
+const LINE_HEIGHT_MULTIPLIER: f32 = 1.2;
+
 impl FontMetrics for FontMetricsProvider {
     fn measure(&self, text: &str, size: f32, face: FontFace) -> f32 {
-        let line_height = size * 1.2;
+        let size = size * self.scale;
+        let line_height = size * LINE_HEIGHT_MULTIPLIER;
         let buffer = self.make_buffer(text, size, line_height, face);
         buffer
             .layout_runs()
@@ -172,8 +191,9 @@ impl FontMetrics for FontMetricsProvider {
     }
 
     fn line_metrics(&self, size: f32, face: FontFace) -> LineMetrics {
+        let size = size * self.scale;
         let sample = "Ag";
-        let line_height = size * 1.2;
+        let line_height = size * LINE_HEIGHT_MULTIPLIER;
         let buffer = self.make_buffer(sample, size, line_height, face);
         let line = buffer
             .layout_runs()

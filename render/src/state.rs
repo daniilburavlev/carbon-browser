@@ -118,7 +118,7 @@ impl State {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
 
-        let text = TextState::new(&device, &queue, surface_format);
+        let text = TextState::new(&device, &queue, surface_format, scale);
         Ok(Self {
             surface,
             device,

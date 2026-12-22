@@ -35,7 +35,7 @@ fn run_engine_with_html_css(html: &str, sheet: &str) -> anyhow::Result<()> {
         },
         ..Default::default()
     };
-    let metrics = FontMetricsProvider::new();
+    let metrics = FontMetricsProvider::new(2.0);
     let layout = DomLayout::new(styled, viewport, &metrics);
 
     let mut render_loop = RenderLoop::new()?;
