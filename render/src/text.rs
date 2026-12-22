@@ -199,9 +199,11 @@ impl FontMetrics for FontMetricsProvider {
             .layout_runs()
             .next()
             .expect("sample string produced no layout line");
+        let ascent = size * 0.8;
+        let descent = size * 0.2;
         LineMetrics {
-            ascent: 10.0,
-            descent: 1.0,
+            ascent,
+            descent,
             line_height,
         }
     }
