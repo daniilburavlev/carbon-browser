@@ -63,7 +63,11 @@ impl App {
     fn render_background(&mut self, rects: &mut Vec<Rect>, layout_box: &LayoutBox) {
         let rect = layout_box.dimensions.padding_box();
         if let Some(color) = background_color(layout_box) {
-            let rect = Rect::new([rect.x, rect.y], [rect.width, rect.height], color.as_rgba());
+            let rect = Rect::new(
+                [rect.x, rect.y],
+                [rect.width, rect.height],
+                color.as_linear_rgba(),
+            );
             rects.push(rect);
         }
     }
