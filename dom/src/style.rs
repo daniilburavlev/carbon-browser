@@ -17,7 +17,7 @@ pub struct StyledNode {
 impl StyledNode {
     pub fn style_tree(root: Node, author: Stylesheet) -> Self {
         let ua = user_agent_stylesheet();
-        Self::style_node(root, &ua, &author, &PropertyMap::new())
+        Self::style_node(root, &ua, &author, &PropertyMap::new(), &[])
     }
 
     pub fn tag_name(&self) -> Option<&str> {
@@ -33,23 +33,30 @@ impl StyledNode {
         ua: &Stylesheet,
         author: &Stylesheet,
         inherited: &PropertyMap,
+        ancestors: &[&ElementData],
     ) -> Self {
         let specified_values = match &node {
-            Node::Element { data, .. } => specified_values(data, ua, author, inherited),
+            Node::Element { data, .. } => specified_values(data, ua, author, inherited, ancestors),
             Node::Text(_) | Node::Comment(_) => inherited.clone(),
         };
 
         let to_inherit = inheritable_subset(&specified_values);
 
-        let children = if let Node::Element { children, .. } = &mut node {
-            let children = std::mem::take(children);
-            children
-                .into_iter()
-                .map(|child| Self::style_node(child, ua, author, &to_inherit))
-                .collect()
+        let raw_children = if let Node::Element { children, .. } = &mut node {
+            std::mem::take(children)
         } else {
             vec![]
         };
+
+        let mut child_ancestors: Vec<&ElementData> = ancestors.to_vec();
+        if let Node::Element { data, .. } = &node {
+            child_ancestors.push(data);
+        }
+
+        let children = raw_children
+            .into_iter()
+            .map(|child| Self::style_node(child, ua, author, &to_inherit, ancestors))
+            .collect();
         Self {
             node,
             specified_values,
@@ -95,6 +102,7 @@ fn specified_values(
     ua: &Stylesheet,
     author: &Stylesheet,
     inherited: &PropertyMap,
+    ancestors: &[&ElementData],
 ) -> PropertyMap {
     let mut values: PropertyMap = inherited.clone();
 
@@ -105,7 +113,7 @@ fn specified_values(
 
     let mut matches: Vec<(Specificity, &Rule)> = vec![];
     for rule in ua.rules.iter().chain(author.rules.iter()) {
-        if let Some(spec) = match_rule(elem, rule) {
+        if let Some(spec) = match_rule(elem, rule, ancestors) {
             matches.push((spec, rule));
         }
     }
@@ -156,20 +164,36 @@ fn normalize_color(raw: &str) -> String {
     }
 }
 
-fn match_rule(elem: &ElementData, rule: &Rule) -> Option<Specificity> {
+fn match_rule(elem: &ElementData, rule: &Rule, ancestors: &[&ElementData]) -> Option<Specificity> {
     rule.selectors
         .iter()
-        .filter(|sel| matches_selector(elem, sel))
+        .filter(|sel| matches_selector(elem, sel, ancestors))
         .map(Selector::specificity)
         .max()
 }
 
-fn matches_selector(elem: &ElementData, selector: &Selector) -> bool {
+fn matches_selector(elem: &ElementData, selector: &Selector, ancestors: &[&ElementData]) -> bool {
     let Selector::Simple(simple) = selector;
-    matches_simple(elem, simple)
+    matches_simple(elem, simple, ancestors)
 }
 
-fn matches_simple(elem: &ElementData, selector: &SimpleSelector) -> bool {
+fn matches_simple(
+    elem: &ElementData,
+    selector: &SimpleSelector,
+    ancestors: &[&ElementData],
+) -> bool {
+    if !matches_compound(elem, selector) {
+        return false;
+    }
+    match &selector.ancestor {
+        None => true,
+        Some(ancestor) => (0..ancestors.len())
+            .rev()
+            .any(|i| matches_simple(ancestors[i], ancestor, &ancestors[..i])),
+    }
+}
+
+fn matches_compound(elem: &ElementData, selector: &SimpleSelector) -> bool {
     if let Some(tag) = &selector.tag_name
         && *tag != elem.tag_name
     {
@@ -179,14 +203,10 @@ fn matches_simple(elem: &ElementData, selector: &SimpleSelector) -> bool {
         return false;
     }
     let elem_classes = elem.classes();
-    if selector
+    selector
         .classes
         .iter()
-        .any(|c| !elem_classes.contains(c.as_str()))
-    {
-        return false;
-    }
-    true
+        .all(|c| elem_classes.contains(c.as_str()))
 }
 
 const INHERITED_PROPERTIES: &[&str] = &[
@@ -308,6 +328,45 @@ mod tests {
         assert_eq!(
             span.value("color"),
             Some(Value::ColorValue(css::Color::rgb(0, 128, 0)))
+        );
+    }
+
+    #[test]
+    fn descendant_selectors_match_only_below_the_ancestor() {
+        let dom = Html::parse("<div class=outer><em>in</em></div><strong>out</strong>");
+        let sheet = Stylesheet::parse(".outer em { color: red }");
+        let styled = StyledNode::style_tree(dom, sheet);
+        let em = find_tag(&styled, "em").unwrap();
+        assert_eq!(
+            em.value("color"),
+            Some(Value::ColorValue(css::Color::rgb(255, 0, 0)))
+        );
+        let strong = find_tag(&styled, "strong").unwrap();
+        assert_eq!(strong.value("color"), None);
+    }
+
+    #[test]
+    fn descendant_selectors_match_deep_ancestors() {
+        let dom = Html::parse("<div class=a><div class=b><p>x</p></div></div>");
+        let sheet = Stylesheet::parse(".a .b p { color: blue; }");
+        let styled = StyledNode::style_tree(dom, sheet);
+        let p = find_tag(&styled, "p").unwrap();
+        assert_eq!(
+            p.value("color"),
+            Some(Value::ColorValue(css::Color::rgb(0, 0, 255)))
+        );
+    }
+
+    #[test]
+    fn more_specific_descendant_selector_wind_the_cascade() {
+        let dom = Html::parse("<td class=subtext><a href=x>link</a></td>");
+        let sheet =
+            Stylesheet::parse("a:link { color: #000000; } .substext a:link { color: #828282; }");
+        let styled = StyledNode::style_tree(dom, sheet);
+        let a = find_tag(&styled, "a").unwrap();
+        assert_eq!(
+            a.value("color"),
+            Some(Value::ColorValue(css::Color::rgb(130, 130, 130)))
         );
     }
 

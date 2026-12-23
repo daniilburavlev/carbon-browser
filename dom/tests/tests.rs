@@ -75,6 +75,23 @@ fn find_page_layout_tags<'a>(page_layout: &'a PageLayout, tag: &str) -> Vec<&'a 
 }
 
 #[test]
+fn hackernews_links_use_the_site_color_not_the_default_blue() {
+    let dom = Html::parse(HACKERNEWS_PAGE);
+    let sheet = Stylesheet::document_stylesheet(&dom);
+    let styled = StyledNode::style_tree(dom, sheet);
+
+    let a = find_tag(&styled, "a").expect("the page must contain an <a> tag");
+    let Value::ColorValue(color) = a.value("color").expect("links must have a color") else {
+        panic!("invalid value type for 'a' color");
+    };
+    assert_eq!(
+        color,
+        Color::rgb(0, 0, 0),
+        "a:link from the page styles must override the default link blue"
+    );
+}
+
+#[test]
 fn hackernews_inline_text_keeps_single_spaces() {
     let frags = hackernews_fragments();
 

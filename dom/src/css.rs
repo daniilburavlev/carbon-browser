@@ -53,10 +53,7 @@ pub enum Selector {
 impl Selector {
     pub fn specificity(&self) -> Specificity {
         let Selector::Simple(s) = self;
-        let a = s.id.iter().count();
-        let b = s.classes.len();
-        let c = s.tag_name.iter().count();
-        (a, b, c)
+        s.specificity()
     }
 }
 
@@ -65,6 +62,22 @@ pub struct SimpleSelector {
     pub tag_name: Option<String>,
     pub id: Option<String>,
     pub classes: Vec<String>,
+    pub ancestor: Option<Box<SimpleSelector>>,
+}
+
+impl SimpleSelector {
+    fn specificity(&self) -> Specificity {
+        let mut spec = (
+            self.id.iter().count(),
+            self.classes.len(),
+            self.tag_name.iter().count(),
+        );
+        if let Some(ancestor) = &self.ancestor {
+            let a = ancestor.specificity();
+            spec = (spec.0 + a.0, spec.1 + a.1, spec.2 + a.2);
+        }
+        spec
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,7 +147,7 @@ impl<'a> Parser<'a> {
                 }
                 '\0' => break,
                 _ => {
-                    let parsed = self.parse_simple_selector();
+                    let parsed = self.parse_complex_selector();
                     self.skip_ws_and_comments();
                     match (parsed, self.next_char()) {
                         (Some(sel), ',' | '{' | '\0') => selectors.push(Selector::Simple(sel)),
@@ -166,6 +179,17 @@ impl<'a> Parser<'a> {
                     self.bump();
                     matched_something = true;
                 }
+                ':' => {
+                    self.bump();
+                    if self.next_char() == ':' {
+                        return None;
+                    }
+                    let pseudo = self.parse_identifier().to_ascii_lowercase();
+                    if pseudo != "link" {
+                        return None;
+                    }
+                    matched_something = true;
+                }
                 c if is_identifier_char(c) => {
                     selector.tag_name = Some(self.parse_identifier().to_ascii_lowercase());
                     matched_something = true;
@@ -177,6 +201,24 @@ impl<'a> Parser<'a> {
             Some(selector)
         } else {
             None
+        }
+    }
+
+    fn parse_complex_selector(&mut self) -> Option<SimpleSelector> {
+        let mut subject = self.parse_simple_selector()?;
+        loop {
+            self.skip_ws_and_comments();
+            match self.next_char() {
+                ',' | '{' | '\0' => return Some(subject),
+                c if is_selector_start(c) => {
+                    let next = self.parse_simple_selector()?;
+                    subject = SimpleSelector {
+                        ancestor: Some(Box::new(subject)),
+                        ..next
+                    };
+                }
+                _ => return None,
+            }
         }
     }
 
@@ -396,6 +438,10 @@ fn is_identifier_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '_'
 }
 
+fn is_selector_start(c: char) -> bool {
+    c == '#' || c == '.' || c == '*' || c == ':' || is_identifier_char(c)
+}
+
 fn parse_color_function(word: &str, parser: &mut Parser) -> Option<Color> {
     let fname = word.to_ascii_lowercase();
     if fname != "rgb" && fname != "rgba" {
@@ -406,24 +452,48 @@ fn parse_color_function(word: &str, parser: &mut Parser) -> Option<Color> {
     }
     let start = parser.pos + 1;
     let end = parser.input[start..].find(')').map(|i| start + i)?;
-    let args: Vec<f32> = parser.input[start..end]
+
+    let args: Vec<(f32, bool)> = parser.input[start..end]
         .split([',', ' ', '/'])
-        .filter(|s| !s.trim().is_empty())
-        .filter_map(|s| s.trim().trim_end_matches('%').parse::<f32>().ok())
+        .filter_map(|raw| {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                return None;
+            }
+            match raw.strip_suffix('%') {
+                Some(num) => num.trim().parse::<f32>().ok().map(|v| (v, true)),
+                None => raw.parse::<f32>().ok().map(|v| (v, false)),
+            }
+        })
         .collect();
     parser.pos = end + 1;
     if args.len() < 3 {
         return None;
     }
-    let a = if args.len() >= 4 {
-        (args[3] * 255.0).round() as u8
-    } else {
-        255
+
+    // Color channels: a percentage is scaled from `0..100%` to `0..255`,
+    // plain numbers are used as is. Both are clamped to the byte range.
+    let channel = |arg: (f32, bool)| {
+        let (value, is_percent) = arg;
+        let scaled = if is_percent {
+            value * 255.0 / 100.0
+        } else {
+            value
+        };
+        scaled.round().clamp(0.0, 255.0) as u8
     };
+
+    // Alpha: a `0..1` number or a percentage
+    let a = match args.get(3) {
+        Some(&(value, true)) => (value * 255.0 / 100.0).round().clamp(0.0, 255.0) as u8,
+        Some(&(value, false)) => (value * 255.0).round().clamp(0.0, 255.0) as u8,
+        None => 255,
+    };
+
     Some(Color {
-        r: args[0] as u8,
-        g: args[1] as u8,
-        b: args[2] as u8,
+        r: channel(args[0]),
+        g: channel(args[1]),
+        b: channel(args[2]),
         a,
     })
 }
@@ -532,17 +602,42 @@ pub struct Color {
 
 impl Color {
     pub const BLACK: Self = Self::rgb(0, 0, 0);
+    pub const WHITE: Self = Self::rgb(255, 255, 255);
+    pub const TRANSPARENT: Self = Self::rgba(0, 0, 0, 0);
 
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
-        Self { r, g, b, a: 255 }
+        Self::rgba(r, g, b, 255)
     }
 
-    pub const TRANSPARENT: Self = Self {
-        r: 0,
-        g: 0,
-        b: 0,
-        a: 0,
-    };
+    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+
+    pub fn as_rgba(self) -> [f32; 4] {
+        tracing::info!("color to rgba: {:?}", self);
+        [
+            self.r as f32 / 255.0,
+            self.g as f32 / 255.0,
+            self.b as f32 / 255.0,
+            self.a as f32 / 255.0,
+        ]
+    }
+
+    pub fn as_linear_rgba(self) -> [f32; 4] {
+        fn srgb_to_linear(c: f32) -> f32 {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        [
+            srgb_to_linear(self.r as f32 / 255.0),
+            srgb_to_linear(self.g as f32 / 255.0),
+            srgb_to_linear(self.b as f32 / 255.0),
+            self.a as f32 / 255.0,
+        ]
+    }
 }
 
 impl Default for Color {
@@ -599,22 +694,43 @@ mod tests {
     #[test]
     fn unsupported_selectors_are_dropped_not_misread() {
         let ss = Stylesheet::parse(
-            ".nav a { color: red; } article > p { color: green; } a:hover { color: blue; }",
+            "article > p { color: green; } a:hover { color: blue; } a::before { context: 'x'; }",
         );
-        for rule in &ss.rules {
-            for sel in &rule.selectors {
-                let Selector::Simple(s) = sel;
-                assert!(
-                    s.tag_name.is_none() || rule.selectors.len() == 1,
-                    "complex selector leaked into a list: {sel:?}"
-                )
-            }
+        assert!(ss.rules.is_empty());
+
+        let ss = Stylesheet::parse(".nav a { color: red; }");
+        assert_eq!(ss.rules.len(), 1);
+        assert_eq!(
+            ss.rules[0].selectors[0],
+            Selector::Simple(SimpleSelector {
+                tag_name: Some("a".into()),
+                ancestor: Some(Box::new(SimpleSelector {
+                    classes: vec!["nav".into()],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })
+        )
+    }
+
+    #[test]
+    fn linear_rgba_converts_srgb_channels() {
+        let [r, g, b, a] = Color::rgb(255, 102, 0).as_linear_rgba();
+        assert_eq!(r, 1.0);
+        assert_eq!(b, 1.0);
+        assert_eq!(a, 1.0);
+        assert!((g - 0.1329).abs() < 1e-3, "green was {g}");
+        assert_eq!(Color::BLACK.as_linear_rgba(), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(Color::WHITE.as_linear_rgba(), [1.0, 1.0, 1.0, 1.0]);
+        let [lr, lg, lb, _] = Color::rgb(130, 130, 130).as_linear_rgba();
+        for l in [lr, lg, lb] {
+            let stored = if l < 0.031308 {
+                l * 12.92
+            } else {
+                1.055 * l.powf(1.0 / 2.4) - 0.05
+            };
+            assert!((stored - 130.0 / 255.0).abs() < 1e-5, "gray was {stored}");
         }
-        let a_only = Selector::Simple(SimpleSelector {
-            tag_name: Some("a".into()),
-            ..Default::default()
-        });
-        assert!(!ss.rules.iter().any(|r| r.selectors.contains(&a_only)));
     }
 
     #[test]
@@ -631,5 +747,52 @@ mod tests {
             })
         );
         assert_eq!(ss.rules[1].selectors.len(), 2);
+    }
+
+    #[test]
+    fn link_pseudo_class_is_stripped_from_the_selector() {
+        let ss = Stylesheet::parse("a:link { color: #000000; }");
+        assert_eq!(ss.rules.len(), 1);
+        assert_eq!(
+            ss.rules[0].selectors[0],
+            Selector::Simple(SimpleSelector {
+                tag_name: Some("a".into()),
+                ..Default::default()
+            })
+        );
+        assert_eq!(
+            ss.rules[0].declarations[0].value,
+            Value::ColorValue(Color::rgb(0, 0, 0))
+        );
+    }
+
+    #[test]
+    fn unmatchable_pseudo_classes_drop_the_rule() {
+        let ss = Stylesheet::parse(
+            "a:visited { color: gray; } a:hover { color: red; } a:focus { color: blue; } a::before { content: 'x'; }",
+        );
+        assert!(
+            ss.rules.is_empty(),
+            "pseudo-classes this engine can never match must drop the rule"
+        );
+    }
+
+    #[test]
+    fn rgb_functions_accept_percentages() {
+        let ss = Stylesheet::parse(
+            "p { color: rgb(100%, 0%, 50%); background-color: rgba(0, 0, 0, 50%); }",
+        );
+        assert_eq!(ss.rules.len(), 1);
+        let d = &ss.rules[0].declarations;
+        assert_eq!(d[0].value, Value::ColorValue(Color::rgb(255, 0, 128)));
+        assert_eq!(
+            d[1].value,
+            Value::ColorValue(Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 128
+            })
+        );
     }
 }
