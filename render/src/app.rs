@@ -72,7 +72,51 @@ impl App {
         }
     }
 
-    fn render_borders(&mut self, rects: &mut Vec<Rect>, layout_box: &LayoutBox) {}
+    fn render_borders(&mut self, rects: &mut Vec<Rect>, layout_box: &LayoutBox) {
+        let Some(color) = border_color(layout_box) else {
+            return;
+        };
+        let d = &layout_box.dimensions;
+        let border_box = d.border_box();
+
+        // left edge
+        let rect = Rect::new(
+            [border_box.x, border_box.y],
+            [d.border.left, border_box.height],
+            color.as_linear_rgba(),
+        );
+        rects.push(rect);
+
+        // right edge
+        let rect = Rect::new(
+            [
+                border_box.x + border_box.width - d.border.right,
+                border_box.y,
+            ],
+            [d.border.right, border_box.height],
+            color.as_linear_rgba(),
+        );
+        rects.push(rect);
+
+        // top edge
+        let rect = Rect::new(
+            [border_box.y, border_box.y],
+            [border_box.width, d.border.top],
+            color.as_linear_rgba(),
+        );
+        rects.push(rect);
+
+        // bottom edge
+        let rect = Rect::new(
+            [
+                border_box.x,
+                border_box.y + border_box.height - d.border.bottom,
+            ],
+            [border_box.width, d.border.bottom],
+            color.as_linear_rgba(),
+        );
+        rects.push(rect);
+    }
 
     fn render_text<'a>(
         &mut self,
@@ -157,6 +201,15 @@ impl ApplicationHandler<RenderEvent> for App {
 fn background_color(layout_box: &LayoutBox) -> Option<Color> {
     let style = layout_box.styled_node()?;
     color_property(style, &["background-color", "background"])
+}
+
+fn border_color(layout_box: &LayoutBox) -> Option<Color> {
+    let b = &layout_box.dimensions.border;
+    if b.left == 0.0 && b.right == 0.0 && b.top == 0.0 && b.bottom == 0.0 {
+        return None;
+    }
+    let style = layout_box.styled_node()?;
+    color_property(style, &["border-color", "border-top-color", "color"]).or(Some(Color::BLACK))
 }
 
 fn color_property(style: &StyledNode, names: &[&str]) -> Option<Color> {
