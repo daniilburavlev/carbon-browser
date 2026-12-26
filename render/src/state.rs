@@ -174,9 +174,9 @@ impl State {
         self.needs_redraw = true;
     }
 
-    pub fn set_texts<'a>(&mut self, texts: &[(&'a str, TextAttrs)]) {
+    pub fn set_texts(&mut self, texts: &[(&str, TextAttrs)]) {
         for (text, attrs) in texts {
-            self.text.add_text(*text, *attrs);
+            self.text.add_text(text, *attrs);
         }
         self.needs_redraw = true;
     }
