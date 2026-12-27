@@ -10,7 +10,6 @@ harness = false
 [dependencies]
 cache.workspace = true
 common.workspace = true
-rand.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true

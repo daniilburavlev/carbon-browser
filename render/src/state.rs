@@ -63,6 +63,7 @@ impl State {
                 required_limits: wgpu::Limits::default(),
                 memory_hints: Default::default(),
                 trace: wgpu::Trace::Off,
+                ..Default::default()
             })
             .await?;
 
@@ -71,7 +72,7 @@ impl State {
         let surface_format = surface_caps
             .formats
             .iter()
-            .find(|f| f.is_srgb())
+            .find(|f| f.has_srgb_suffix())
             .copied()
             .unwrap_or(surface_caps.formats[0]);
 

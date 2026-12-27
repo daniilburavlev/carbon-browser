@@ -18,6 +18,5 @@ dom.workspace = true
 glyphon.workspace = true
 pollster.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 wgpu.workspace = true
 winit.workspace = true

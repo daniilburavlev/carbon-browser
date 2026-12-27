@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use common::{AppResult, error::AppError};
 
 use crate::url::{error::UrlError, schema::Schema};
@@ -163,11 +165,11 @@ impl Url {
     }
 }
 
-impl TryFrom<&str> for Url {
-    type Error = AppError;
+impl FromStr for Url {
+    type Err = AppError;
 
-    fn try_from(url: &str) -> Result<Self, AppError> {
-        Self::parse(url)
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
     }
 }
 
@@ -191,7 +193,7 @@ impl TryIntoUrl for String {
 
 impl TryIntoUrl for &str {
     fn try_into_url(self) -> AppResult<Url> {
-        self.try_into()
+        Url::from_str(self)
     }
 }
 
