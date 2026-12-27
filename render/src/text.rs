@@ -12,7 +12,6 @@ pub struct TextAttrs {
     /// Baseline of the fragment, in layout (logical) pixels.
     pub y: f32,
     pub width: f32,
-    pub height: f32,
     pub font_size: f32,
     pub line_height: f32,
     pub face: FontFace,
@@ -28,21 +27,6 @@ fn glyph_attrs(face: FontFace) -> Attrs<'static> {
         FontFace::BoldItalic => (Family::SansSerif, Weight::BOLD, Style::Italic),
     };
     Attrs::new().family(family).weight(weight).style(style)
-}
-
-impl TextAttrs {
-    fn bounds(self, scroll_y: f32) -> glyphon::TextBounds {
-        let left = self.x;
-        let top = self.y - scroll_y;
-        let right = self.x + self.width;
-        let bottom = top + self.height;
-        glyphon::TextBounds {
-            left: left as i32,
-            top: top as i32,
-            right: right as i32,
-            bottom: bottom as i32,
-        }
-    }
 }
 
 pub(crate) struct TextBuffer {

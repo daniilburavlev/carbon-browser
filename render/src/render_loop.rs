@@ -1,7 +1,12 @@
+use std::sync::mpsc::{self, Receiver};
+
 use common::{AppResult, error::AppError};
 use winit::event_loop::{EventLoop, EventLoopProxy};
 
-use crate::{app::App, event::RenderEvent};
+use crate::{
+    app::App,
+    event::{AgentEvent, RenderEvent},
+};
 
 pub struct RenderTx {
     proxy: EventLoopProxy<RenderEvent>,
@@ -16,11 +21,24 @@ impl RenderTx {
     }
 }
 
-pub struct RenderRx {}
+pub struct RenderRx {
+    rx: Receiver<AgentEvent>,
+}
+
+impl RenderRx {
+    pub fn recv(&mut self) -> AppResult<AgentEvent> {
+        let event = self
+            .rx
+            .recv()
+            .map_err(|e| AppError::InvalidState(e.to_string()))?;
+        Ok(event)
+    }
+}
 
 pub struct RenderLoop {
     app: App,
     event_loop: EventLoop<RenderEvent>,
+    rx: Option<Receiver<AgentEvent>>,
 }
 
 impl RenderLoop {
@@ -28,13 +46,25 @@ impl RenderLoop {
         let event_loop = EventLoop::with_user_event()
             .build()
             .map_err(|e| AppError::InvalidState(e.to_string()))?;
-        let app = App::new();
-        Ok(Self { app, event_loop })
+        let (tx, rx) = mpsc::channel();
+        let app = App::new(tx);
+        Ok(Self {
+            app,
+            event_loop,
+            rx: Some(rx),
+        })
     }
 
     pub fn split(&mut self) -> AppResult<(RenderTx, RenderRx)> {
         let proxy = self.event_loop.create_proxy();
-        Ok((RenderTx { proxy }, RenderRx {}))
+        Ok((
+            RenderTx { proxy },
+            RenderRx {
+                rx: self.rx.take().ok_or(AppError::invalid_state(
+                    "only one receiver can exist at time",
+                ))?,
+            },
+        ))
     }
 
     pub fn run(self) -> AppResult<()> {

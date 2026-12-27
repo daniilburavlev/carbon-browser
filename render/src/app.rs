@@ -4,7 +4,7 @@ use dom::{
     layout::{DomLayout, LayoutBox, NodeId, PageLayout},
     style::StyledNode,
 };
-use std::sync::Arc;
+use std::sync::{Arc, mpsc::Sender};
 use winit::{
     application::ApplicationHandler,
     event::{KeyEvent, WindowEvent},
@@ -13,16 +13,17 @@ use winit::{
     window::Window,
 };
 
-use crate::text::TextAttrs;
 use crate::{draw::rect::Rect, event::RenderEvent, state::State};
+use crate::{event::AgentEvent, text::TextAttrs};
 
 pub(crate) struct App {
     state: Option<State>,
+    tx: Sender<AgentEvent>,
 }
 
 impl App {
-    pub fn new() -> Self {
-        Self { state: None }
+    pub fn new(tx: Sender<AgentEvent>) -> Self {
+        Self { state: None, tx }
     }
 
     fn handle_layout(&mut self, layout: DomLayout) -> AppResult<()> {
@@ -130,7 +131,6 @@ impl App {
                     x: fragment.x,
                     y: fragment.baseline,
                     width: fragment.width,
-                    height: fragment.font_size,
                     font_size: fragment.font_size,
                     line_height: fragment.font_size * 1.2,
                     face: fragment.face,
@@ -142,6 +142,12 @@ impl App {
                     ),
                 },
             ));
+        }
+    }
+
+    fn new_event(&mut self, event: AgentEvent) {
+        if let Err(e) = self.tx.send(event) {
+            tracing::error!("cannot send event: {e}");
         }
     }
 }
@@ -176,7 +182,10 @@ impl ApplicationHandler<RenderEvent> for App {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => state.resize(size.width, size.height),
+            WindowEvent::Resized(size) => {
+                state.resize(size.width, size.height);
+                self.new_event(AgentEvent::Resize(size.width as f32, size.height as f32));
+            }
             WindowEvent::RedrawRequested => {
                 state.update();
                 if let Err(e) = state.render() {
